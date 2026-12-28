@@ -1,0 +1,23 @@
+# build outputs
+/build/
+/dist/
+/.tools/
+*.3dsx
+*.cia
+*.elf
+
+# game data (never commit)
+*.iso
+*.xdelta
+*.cpk
+*.aix
+*.adx
+*.dsc
+*.igb
+*.wav
+/input/*
+!/input/README.txt
+/diva3ds/
+
+# python
+__pycache__/

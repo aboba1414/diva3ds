@@ -85,6 +85,8 @@ git config commit.template .gitmessage   # not enabled by default
       Azahar (state which: Old 3DS / New 3DS / Azahar version).
 - [ ] `git diff --cached --stat` contains no game data, builds or unrelated
       files.
+- [ ] GitHub Actions CI (`.github/workflows/ci.yml`: `lint` and `pc-build`)
+      passes on the pull request.
 - [ ] Docs (`README.md`, `README_3DS.txt`, `input/README.txt`) updated if
       behaviour, flags or SD layout changed. `README.md` keeps **English first**,
       Russian below.

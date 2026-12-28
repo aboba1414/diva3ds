@@ -1,5 +1,7 @@
 # diva3ds · Hatsune Miku: Project DIVA Extend for Nintendo 3DS
 
+[![CI](https://github.com/aboba1414/diva3ds/actions/workflows/ci.yml/badge.svg)](https://github.com/aboba1414/diva3ds/actions/workflows/ci.yml)
+
 A native C11 engine that runs the PSP game **Hatsune Miku: Project DIVA extend (NPJH-50465)** on **Nintendo 3DS / 2DS** (Old and New models). No PSP/GE/MIPS emulation: the engine reads the original game archives (CPK/DSC/IGB/ADX/AIX) directly and renders everything through `citro3d`/PICA200.
 
 > **This repository contains no game files.** Running the engine requires your own legally acquired copy of Project DIVA extend (PSP disc image or extracted archives) and the DSP firmware `dspfirm.cdc`. Game images and translations are not distributed here.

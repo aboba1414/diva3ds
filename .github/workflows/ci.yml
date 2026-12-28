@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+
+      - name: Python syntax
+        run: python3 -m py_compile tools/*.py import_iso.py
+
+      - name: Shell syntax
+        run: bash -n install.sh
+
+      - name: ShellCheck (errors only)
+        run: shellcheck -S error install.sh
+
+      - name: PowerShell syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD/install.ps1", [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host "::error::$($_.Message)" }
+            exit 1
+          }
+
+  pc-build:
+    name: pc-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libpng-dev liblz4-dev zlib1g-dev
+
+      - name: Generate labels header
+        run: make build/labels.h
+
+      - name: Build PC engine and test binaries
+        run: |
+          make build/diva3ds build/test_cpk build/test_adx build/test_game \
+               build/test_save build/test_motion build/test_tex build/test_igb

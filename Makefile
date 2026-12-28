@@ -7,6 +7,7 @@ DEVKITPRO ?= /opt/devkitpro
 DEVKITARM ?= $(DEVKITPRO)/devkitARM
 export DEVKITPRO DEVKITARM
 export PATH := $(DEVKITARM)/bin:$(DEVKITPRO)/tools/bin:$(PATH)
+PYTHON ?= python3
 COMMON := -Isrc -Isrc/formats -Ibuild -Wall -Wextra -Werror
 PC := -std=c11 -O2 $(COMMON)
 ARM := -std=gnu11 -O2 $(COMMON) -D__3DS__ -DARM11 -march=armv6k -mtune=mpcore -mfloat-abi=hard -mfpu=vfp -mtp=soft -mword-relocations -ffunction-sections -fdata-sections
@@ -16,7 +17,7 @@ HEADERS := src/render/hud_pack.h src/video/movie.h src/formats/motion.inc src/en
 build:
 	mkdir -p $@
 inspect:
-	python3 tools/inspect_cpk.py "$(AFS)"
+	$(PYTHON) tools/inspect_cpk.py "$(AFS)"
 build/diva3ds: $(CORE) src/platform/platform_pc.c $(HEADERS) Makefile | build
 	$(CC) $(PC) $(filter %.c,$^) $$(pkg-config --cflags --libs sdl2) -lpng16 -llz4 -lm -o $@
 build/test_cpk: src/formats/cpk.c tests/test_cpk.c $(HEADERS) Makefile | build
@@ -46,7 +47,7 @@ sanitize: build/labels.h | build
 build/diva3ds.elf: src/render/render_3d.c src/render/shader.S build/shader.shbin build/shader_skin.shbin $(CORE) src/platform/platform_3ds.c $(HEADERS) Makefile | build
 	arm-none-eabi-gcc $(ARM) -isystem "$(DEVKITPRO)/portlibs/3ds/include" -isystem "$(DEVKITPRO)/libctru/include" -specs=3dsx.specs $(filter %.c %.S,$^) -L"$(DEVKITPRO)/libctru/lib" -L"$(DEVKITPRO)/portlibs/3ds/lib" -lpng16 -llz4 -lz -lcitro3d -lctru -lm -o $@
 build/icon.png: tools/make_icon.py | build
-	python3 tools/make_icon.py "$(AFS)" $@
+	$(PYTHON) tools/make_icon.py "$(AFS)" $@
 build/diva3ds.smdh: build/icon.png | build
 	smdhtool --create "Project DIVA extend" "Hatsune Miku: Project DIVA extend (3DS Native Engine)" "diva3ds" $< $@
 build/diva3ds_o3ds.smdh: build/icon.png | build
@@ -68,7 +69,8 @@ dist: diva3ds.3dsx diva3ds_o3ds.3dsx
 	cp -f diva3ds.3dsx diva3ds_o3ds.3dsx dist/3ds/diva3ds/
 	cp -f install.sh dist/install.sh
 	chmod +x dist/install.sh
-	cp -f install.ps1 install.bat README_3DS.txt dist/
+	cp -f install.ps1 install.bat README.md README_3DS.txt LICENSE dist/
+	cp -f src/enb/LICENSE dist/LICENSE.enb
 
 .PHONY: verify wav m0
 build/test_adx: $(CORE) tests/test_adx.c $(HEADERS) Makefile | build
@@ -103,7 +105,7 @@ textures: build/test_tex
 pc: textures
 .PHONY: verify-png
 verify-png: build/test_tex
-	python3 tools/verify_png.py "$(AFS)"
+	$(PYTHON) tools/verify_png.py "$(AFS)"
 build/shader.shbin: src/render/shader_3d.v.pica | build
 	picasso -o $@ $<
 build/shader_skin.shbin: src/render/shader_skin.v.pica | build
@@ -121,7 +123,7 @@ saves: build/test_save
 	./build/test_save "$(AFS)"
 pc: saves motion
 build/labels.h: tools/menu_labels.py | build
-	python3 $< $@
+	$(PYTHON) $< $@
 
 build/test_motion: $(CORE) tests/test_motion.c $(HEADERS) Makefile | build
 	$(CC) $(PC) $(filter %.c,$^) -lpng16 -llz4 -lm -o $@
@@ -146,7 +148,7 @@ cia: diva3ds.cia
 # Optional: build a CIA for the HOME Menu (needs makerom, bannertool and pycgfx
 # with numpy/Pillow installed as described in README.md "CIA").
 PYCGFX ?= pycgfx/main.py
-BANNER_PYTHON ?= python3
+BANNER_PYTHON ?= $(PYTHON)
 build/actor.cgfx: tools/banner_gltf.py build/actor.txt
 	$(BANNER_PYTHON) tools/banner_gltf.py
 	$(BANNER_PYTHON) $(PYCGFX) build/actor.gltf $@
@@ -154,7 +156,7 @@ build/actor.cgfx: tools/banner_gltf.py build/actor.txt
 build/extended.smdh: build/icon.png
 	bannertool makesmdh -s "Project DIVA extend" -l "Project DIVA extend (3DS)" -p diva3ds -i $< -f "visible,allow3d,recordusage,extendedbanner" -o $@
 build/diva.bnr: tools/banner.py build/actor.cgfx | build
-	python3 tools/banner.py
+	$(BANNER_PYTHON) tools/banner.py
 	bannertool makebanner -ci build/actor.cgfx -a build/silent.wav -o $@
 diva3ds.cia: build/diva3ds.elf build/extended.smdh build/diva.bnr tools/diva.rsf
 	makerom -f cia -ver 34 -target t -exefslogo -rsf tools/diva.rsf -elf $< -icon build/extended.smdh -banner build/diva.bnr -o $@

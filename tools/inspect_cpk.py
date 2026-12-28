@@ -2,7 +2,6 @@
 """Read-only inspection of user-local CPK archives."""
 from pathlib import Path
 import sys
-ROOT = Path.home()/'.local/share/azahar-emu/sdmc/miku3ds/data/psp_game/usrdir/media/afs'
 import struct, collections
 
 def table(f,offset,tag):
@@ -134,7 +133,7 @@ def inspect(root,out):
 if __name__=='__main__':
     import argparse
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('root',type=Path,nargs='?',default=ROOT)
+    parser.add_argument('root',type=Path,help='path to the game AFS folder (PSP_GAME/USRDIR/media/afs)')
     parser.add_argument('--out',type=Path,default=Path('reports'))
     args=parser.parse_args()
     inspect(args.root,args.out)

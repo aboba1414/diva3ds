@@ -58,13 +58,14 @@ locate_3dsx() {
 
 find_file_ci() {
   local dir="$1" target="$2"
-  local lower_target="${target,,}"
+  local lower_target
+  lower_target="$(printf '%s' "$target" | tr '[:upper:]' '[:lower:]')"
   local f base
   shopt -s nullglob
   for f in "$dir"/*; do
     [[ -f "$f" ]] || continue
     base="$(basename "$f")"
-    if [[ "${base,,}" == "$lower_target" ]]; then
+    if [[ "$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')" == "$lower_target" ]]; then
       shopt -u nullglob
       echo "$f"
       return 0
@@ -91,7 +92,7 @@ resolve_afs_dir() {
     for d in "$cur"/*; do
       [[ -d "$d" ]] || continue
       name="$(basename "$d")"
-      if [[ "${name,,}" == "$part" ]]; then
+      if [[ "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" == "$part" ]]; then
         next="$d"
         break
       fi
@@ -129,7 +130,12 @@ echo "=== Project DIVA extend 3DS Installer (Linux/macOS) ==="
 
 # 1. Select SD card path
 if [[ -z "$SD_PATH" ]]; then
-  mapfile -t candidates < <(detect_sd_candidates)
+  candidates=()
+  while IFS= read -r line; do
+    if [[ -n "$line" ]]; then
+      candidates+=("$line")
+    fi
+  done < <(detect_sd_candidates)
   if [[ ${#candidates[@]} -eq 1 && $ASSUME_YES -eq 1 ]]; then
     SD_PATH="${candidates[0]}"
   elif [[ ${#candidates[@]} -ge 1 ]]; then
@@ -137,6 +143,10 @@ if [[ -z "$SD_PATH" ]]; then
     for i in "${!candidates[@]}"; do
       echo "  [$((i+1))] ${candidates[$i]}"
     done
+    if [[ $ASSUME_YES -eq 1 ]]; then
+      echo "Error: multiple 3DS SD cards detected; pass --sd <path>." >&2
+      exit 1
+    fi
     read -r -p "Choose number or enter SD card path [1]: " ans
     if [[ -z "$ans" ]]; then
       SD_PATH="${candidates[0]}"
@@ -205,9 +215,17 @@ if [[ "$MODEL" == "n3ds" || "$MODEL" == "both" ]]; then
   copy_bin "diva3ds.3dsx"
 fi
 
-if [[ -f "$SCRIPT_DIR/cias/diva3ds.cia" ]]; then
+CIA_SRC=""
+for p in "$SCRIPT_DIR/cias/diva3ds.cia" "$SCRIPT_DIR/diva3ds.cia" "$SCRIPT_DIR/../diva3ds.cia"; do
+  if [[ -f "$p" ]]; then
+    CIA_SRC="$p"
+    break
+  fi
+done
+if [[ -n "$CIA_SRC" ]]; then
   mkdir -p "$SD_PATH/cias"
-  cp -f "$SCRIPT_DIR/cias/diva3ds.cia" "$SD_PATH/cias/diva3ds.cia"
+  cp -f "$CIA_SRC" "$SD_PATH/cias/diva3ds.cia"
+  echo "Copied CIA to $SD_PATH/cias/diva3ds.cia"
 fi
 
 # 4. Copy CPK assets
@@ -299,7 +317,8 @@ if [[ -n "$EXTRAS_DIR" && -d "$EXTRAS_DIR" ]]; then
         echo "Installed optional $DATA_DIR/$opt"
       else
         read -r -p "Overwrite existing $opt? [y/N]: " ow
-        if [[ "${ow,,}" == "y" || "${ow,,}" == "yes" ]]; then
+        ow_lc="$(printf '%s' "$ow" | tr '[:upper:]' '[:lower:]')"
+        if [[ "$ow_lc" == "y" || "$ow_lc" == "yes" ]]; then
           cp -f "$src_opt" "$DATA_DIR/$opt"
           echo "Installed optional $DATA_DIR/$opt"
         fi

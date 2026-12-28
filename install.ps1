@@ -83,6 +83,9 @@ if ([string]::IsNullOrWhiteSpace($Sd)) {
         for ($i = 0; $i -lt $candidates.Count; $i++) {
             Write-Host "  [$($i+1)] $($candidates[$i])"
         }
+        if ($Yes) {
+            throw "Multiple 3DS SD cards detected; pass -Sd <path>."
+        }
         $ans = Read-Host "Choose number or enter SD card path [1]"
         if ([string]::IsNullOrWhiteSpace($ans)) {
             $Sd = $candidates[0]
@@ -141,11 +144,15 @@ function Copy-3dsx([string]$Name) {
 if ($Model -eq "o3ds" -or $Model -eq "both") { Copy-3dsx "diva3ds_o3ds.3dsx" }
 if ($Model -eq "n3ds" -or $Model -eq "both") { Copy-3dsx "diva3ds.3dsx" }
 
-$Cia = Join-Path $ScriptDir "cias/diva3ds.cia"
-if (Test-Path -LiteralPath $Cia -PathType Leaf) {
+$Cia = $null
+foreach ($c in @((Join-Path $ScriptDir "cias/diva3ds.cia"), (Join-Path $ScriptDir "diva3ds.cia"), (Join-Path $ScriptDir "..\diva3ds.cia"))) {
+    if (Test-Path -LiteralPath $c -PathType Leaf) { $Cia = $c; break }
+}
+if ($Cia) {
     $CiaDir = Join-Path $Sd "cias"
     New-Item -ItemType Directory -Force -Path $CiaDir | Out-Null
     Copy-Item -LiteralPath $Cia -Destination $CiaDir -Force
+    Write-Host "Copied CIA to $(Join-Path $CiaDir 'diva3ds.cia')"
 }
 
 # 4. Copy CPK assets

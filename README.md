@@ -86,7 +86,9 @@ or from PowerShell:
 .\install.ps1 -Sd E:\ -Afs D:\PSP_GAME\USRDIR\media\afs -Model both -Yes
 ```
 
-The script copies the builds to `<SD>:/3ds/diva3ds/`, imports the 5 CPK archives to `<SD>:/miku3ds/data/psp_game/usrdir/media/afs/` (and the English pack to `<SD>:/diva3ds/english/`), copies `diva3ds.cia` to `<SD>:/cias/` and checks for `dspfirm.cdc`.
+The script copies the builds to `<SD>:/3ds/diva3ds/`, imports the 5 CPK archives to `<SD>:/miku3ds/data/psp_game/usrdir/media/afs/` (and the English pack from `input/english.iso` / `input/english.xdelta` to `<SD>:/diva3ds/english/`), copies `diva3ds.cia` to `<SD>:/cias/` and checks for `dspfirm.cdc`.
+
+With `--afs` (an already extracted `afs` folder) the English pack is not processed — copy your English CPK archives to `<SD>:/diva3ds/english/` manually if you use one. Use `--skip-cpk` (`-SkipCpk` in PowerShell) to copy only the builds without touching game archives. With `--yes` / `-Yes` the installer never prompts: it fails instead if zero or several SD cards are detected (pass `--sd` / `-Sd` explicitly in that case).
 
 ### 4. DSP firmware (`dspfirm.cdc`)
 
@@ -161,7 +163,7 @@ Button hints are always shown on the bottom screen.
 
 ### Dependencies
 
-- **3DS**: [devkitPro](https://devkitpro.org/) with `devkitARM`, `libctru`, `citro3d`, `3dstools` (`3dsxtool`, `smdhtool`, `picasso`), `libpng`, `liblz4`, `zlib`.
+- **3DS**: [devkitPro](https://devkitpro.org/) with `devkitARM`, `libctru`, `citro3d`, `3dstools` (`3dsxtool`, `smdhtool`, `picasso`), `libpng`, `liblz4`, `zlib`; Python 3 with Pillow (`PIL`) for `tools/make_icon.py`.
 - **PC build and tests**: GCC/Clang, `make`, `pkg-config`, SDL2, libpng16, liblz4, zlib, Python 3.
 - **CIA** (optional): `makerom`, `bannertool`, and `pycgfx` with `numpy`/`Pillow` (see below).
 
@@ -187,11 +189,13 @@ make dist          # creates dist/ with the installer and 3DSX builds
 make cia
 ```
 
-- `DEVKITPRO` defaults to `/opt/devkitpro`; override it with `make 3ds DEVKITPRO=/your/path`.
+- `DEVKITPRO` defaults to `/opt/devkitpro` and `DEVKITARM` to `$(DEVKITPRO)/devkitARM`; export both `DEVKITPRO=... DEVKITARM=...` (or pass them to `make`) when installing devkitPro elsewhere. `PYTHON` (default `python3`) selects the Python used by the build helpers.
 - `AFS` defaults to the Azahar path shown above; override it with `make pc AFS=/path/to/afs`.
-- During `make 3ds` the app icon (`build/icon.png`) and the 3D banner are generated **from your local game files** (`$(AFS)`); no game assets are stored in the repository.
-- For `make cia`, put `makerom` and `bannertool` in `PATH`, and place `pycgfx/` (with `main.py`) in the repository root or pass `PYCGFX=/path/main.py`; the banner Python is `BANNER_PYTHON` (default `python3`).
+- `make 3ds` / `make 3ds-o3ds` generate the app icon (`build/icon.png`) from your local game files (`$(AFS)`); if `$(AFS)` is unavailable, a generic fallback icon is drawn. The 3D HOME Menu banner (`build/actor.*`) is built only by `make cia` from `$(AFS)`; no game assets are stored in the repository.
+- For `make cia`, put `makerom` and `bannertool` in `PATH`, and place `pycgfx/` (with `main.py`) in the repository root or pass `PYCGFX=/path/main.py`; the banner Python is `BANNER_PYTHON` (default `$(PYTHON)`) and needs `numpy`/`Pillow`.
 - `build/labels.h` is generated automatically from `tools/menu_labels.py`.
+- `make cia` writes `diva3ds.cia` to the repository root; the installers look for it in `cias/`, in the root and in the parent folder.
+- On Windows, run `make` from MSYS2 or WSL (the Makefile recipes use POSIX shell commands).
 
 ## Legal
 
@@ -272,7 +276,9 @@ install.bat
 .\install.ps1 -Sd E:\ -Afs D:\PSP_GAME\USRDIR\media\afs -Model both -Yes
 ```
 
-Скрипт копирует сборки в `<SD>:/3ds/diva3ds/`, импортирует 5 CPK в `<SD>:/miku3ds/data/psp_game/usrdir/media/afs/` (и английский пакет в `<SD>:/diva3ds/english/`), скопирует `diva3ds.cia` в `<SD>:/cias/` и проверит наличие `dspfirm.cdc`.
+Скрипт копирует сборки в `<SD>:/3ds/diva3ds/`, импортирует 5 CPK в `<SD>:/miku3ds/data/psp_game/usrdir/media/afs/` (а английский пакет из `input/english.iso` / `input/english.xdelta` — в `<SD>:/diva3ds/english/`), скопирует `diva3ds.cia` в `<SD>:/cias/` и проверит наличие `dspfirm.cdc`.
+
+При использовании `--afs` (уже распакованная папка) английский пакет не обрабатывается — скопируйте английские CPK вручную в `<SD>:/diva3ds/english/`. Флаг `--skip-cpk` (`-SkipCpk` в PowerShell) копирует только сборки, не трогая архивы игры. С `--yes` / `-Yes` установщик не задаёт вопросов: если найдено ноль или несколько SD-карт, он завершается с ошибкой (укажите `--sd` / `-Sd` явно).
 
 #### 4. Прошивка DSP (`dspfirm.cdc`)
 
@@ -347,7 +353,7 @@ install.bat
 
 **Зависимости**
 
-- **3DS**: [devkitPro](https://devkitpro.org/) с пакетами `devkitARM`, `libctru`, `citro3d`, `3dstools` (`3dsxtool`, `smdhtool`, `picasso`), `libpng`, `liblz4`, `zlib`.
+- **3DS**: [devkitPro](https://devkitpro.org/) с пакетами `devkitARM`, `libctru`, `citro3d`, `3dstools` (`3dsxtool`, `smdhtool`, `picasso`), `libpng`, `liblz4`, `zlib`; Python 3 с Pillow (`PIL`) для `tools/make_icon.py`.
 - **PC-сборка и тесты**: GCC/Clang, `make`, `pkg-config`, SDL2, libpng16, liblz4, zlib, Python 3.
 - **CIA** (необязательно): `makerom`, `bannertool` и `pycgfx` с `numpy`/`Pillow` (см. ниже).
 
@@ -372,11 +378,13 @@ make dist          # собирает dist/ с установщиками и г�
 make cia
 ```
 
-- `DEVKITPRO` по умолчанию `/opt/devkitpro`; переопределите: `make 3ds DEVKITPRO=/ваш/путь`.
+- `DEVKITPRO` по умолчанию `/opt/devkitpro`, `DEVKITARM` — `$(DEVKITPRO)/devkitARM`; при другой установке devkitPro переопределите оба: `DEVKITPRO=... DEVKITARM=...` (или передайте в `make`). `PYTHON` (по умолчанию `python3`) задаёт Python для вспомогательных скриптов.
 - `AFS` по умолчанию — путь Azahar из примера выше; переопределите: `make pc AFS=/путь/к/afs`.
-- Во время `make 3ds` иконка приложения (`build/icon.png`) и 3D-баннер собираются **из ваших локальных файлов игры** (из `$(AFS)`), в репозитории готовых ассетов игры нет.
-- Для `make cia` положите `makerom` и `bannertool` в `PATH`, а `pycgfx` (каталог `pycgfx/` с `main.py`) — в корень репозитория или укажите `PYCGFX=/путь/main.py`; Python для баннера — `BANNER_PYTHON` (по умолчанию `python3`).
+- `make 3ds` / `make 3ds-o3ds` собирают иконку приложения (`build/icon.png`) из ваших локальных файлов игры (`$(AFS)`); если `$(AFS)` недоступен, рисуется простая запасная иконка. 3D-баннер для HOME Menu (`build/actor.*`) собирается только целью `make cia` из `$(AFS)`; в репозитории готовых ассетов игры нет.
+- Для `make cia` положите `makerom` и `bannertool` в `PATH`, а `pycgfx` (каталог `pycgfx/` с `main.py`) — в корень репозитория или укажите `PYCGFX=/путь/main.py`; Python для баннера — `BANNER_PYTHON` (по умолчанию `$(PYTHON)`), ему нужны `numpy`/`Pillow`.
 - `build/labels.h` генерируется автоматически из `tools/menu_labels.py`.
+- `make cia` кладёт `diva3ds.cia` в корень репозитория; установщики ищут его в `cias/`, в корне и на уровень выше.
+- В Windows запускайте `make` из MSYS2 или WSL (рецепты Makefile используют команды POSIX-shell).
 
 ### Правовая информация
 

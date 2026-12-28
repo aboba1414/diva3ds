@@ -2,22 +2,40 @@
 /build/
 /dist/
 /.tools/
+/pycgfx/
 *.3dsx
 *.cia
 *.elf
+*.smdh
+*.bnr
+*.gltf
+*.log
+*.7z
+*.zip
 
 # game data (never commit)
 *.iso
+*.ISO
 *.xdelta
 *.cpk
+*.CPK
 *.aix
 *.adx
 *.dsc
 *.igb
+*.BIN
+*.bin
+*.PMF
+*.pmf
+*.oma
+*.dvf
+*.DVF
 *.wav
+EBOOT*
 /input/*
 !/input/README.txt
 /diva3ds/
 
-# python
+# python / OS
 __pycache__/
+.DS_Store

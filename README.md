@@ -1,37 +1,223 @@
-# diva3ds · Hatsune Miku: Project DIVA Extend для Nintendo 3DS
+# diva3ds · Hatsune Miku: Project DIVA Extend for Nintendo 3DS
 
-Нативный движок на C11, который запускает PSP-игру **Hatsune Miku: Project DIVA extend (NPJH-50465)** на **Nintendo 3DS / 2DS** (Old и New). Без эмуляции PSP, GE и MIPS: движок сам читает оригинальные архивы игры (CPK/DSC/IGB/ADX/AIX) и рендерит всё через `citro3d`/PICA200.
+A native C11 engine that runs the PSP game **Hatsune Miku: Project DIVA extend (NPJH-50465)** on **Nintendo 3DS / 2DS** (Old and New models). No PSP/GE/MIPS emulation: the engine reads the original game archives (CPK/DSC/IGB/ADX/AIX) directly and renders everything through `citro3d`/PICA200.
 
-> **В репозитории нет файлов игры.** Для запуска нужна ваша собственная легальная копия Project DIVA extend (образ PSP-диска или распакованные архивы), а также прошивка DSP `dspfirm.cdc`. Переводы и образы игры здесь не распространяются.
+> **This repository contains no game files.** Running the engine requires your own legally acquired copy of Project DIVA extend (PSP disc image or extracted archives) and the DSP firmware `dspfirm.cdc`. Game images and translations are not distributed here.
 
 | | |
 |---|---|
-| ![Титульный экран](docs/screenshots/title.png) | ![Главное меню](docs/screenshots/home.png) |
-| ![Выбор песни](docs/screenshots/song-select.png) | ![Ритм-игра](docs/screenshots/gameplay.png) |
-| ![Сложность и модуль](docs/screenshots/difficulty.png) | ![Экран результата](docs/screenshots/result.png) |
+| ![Title screen](docs/screenshots/title.png) | ![Home menu](docs/screenshots/home.png) |
+| ![Song select](docs/screenshots/song-select.png) | ![Rhythm game](docs/screenshots/gameplay.png) |
+| ![Difficulty and module](docs/screenshots/difficulty.png) | ![Result screen](docs/screenshots/result.png) |
 
 <details>
-<summary>Ещё скриншоты</summary>
+<summary>More screenshots</summary>
 
 | | |
 |---|---|
-| ![RHYTHM MODE](docs/screenshots/rhythm-mode.png) | ![Подтверждение](docs/screenshots/confirm.png) |
-| ![PV START](docs/screenshots/pv-start.png) | ![Ритм-игра, крупный план](docs/screenshots/gameplay-2.png) |
-| ![Таблица результата](docs/screenshots/result-score.png) | |
+| ![RHYTHM MODE](docs/screenshots/rhythm-mode.png) | ![Confirm](docs/screenshots/confirm.png) |
+| ![PV START](docs/screenshots/pv-start.png) | ![Rhythm game close-up](docs/screenshots/gameplay-2.png) |
+| ![Result score table](docs/screenshots/result-score.png) | |
 
 </details>
 
-## Возможности
+## Features
 
-- **Нативный 3D-рендер PICA200** (`citro3d`): модели персонажей, скелетные анимации, морфы лица, 37 PV-сцен, камеры и режиссура из оригинальных `field_pv_*.igb`.
-- **Полный игровой цикл**: TITLE → HOME → RHYTHM MODE → SONG SELECT → DIFFICULTY → CONFIRM → PV START → RHYTHM TRAINING → RESULT, а также DIVA ROOM, CHARACTER SELECT (167 модулей), SHOP, PLAY RECORDS, EDIT MODE, OPTIONS, SAVE.
-- **Аутентичные экраны PSP**: макеты, атласы, шрифт, музыка меню, джингл, экраны `MISS×TAKE` и `CLEAR`, 11-шаговый мастер первого запуска (`ONBOARD`), обучение («Ievan Polkka»).
-- **Звук через NDSP**: BGM, превью песен, SFX и голоса результатов; 3 слота сохранений с автосохранением и CRC32.
-- **Две сборки**: `diva3ds.3dsx` (New 3DS / New 2DS XL) и `diva3ds_o3ds.3dsx` (Old 3DS / Old 2DS, `GPU_RGBA4`).
-- **Стерео 3D**, опциональный объёмный 3D-баннер и установка в HOME Menu как обычное приложение (`diva3ds.cia`).
-- **Опционально**: английский перевод (отдельный пакет `english`), субтитры `lyrics.bin`, опенинг `opening.dvf`.
+- **Native PICA200 3D renderer** (`citro3d`): character models, skeletal animations, facial morphs, 37 PV scenes, cameras and choreography from the original `field_pv_*.igb` files.
+- **Full game loop**: TITLE → HOME → RHYTHM MODE → SONG SELECT → DIFFICULTY → CONFIRM → PV START → RHYTHM TRAINING → RESULT, plus DIVA ROOM, CHARACTER SELECT (167 modules), SHOP, PLAY RECORDS, EDIT MODE and OPTIONS/SAVE.
+- **Authentic PSP screens**: layouts, atlases, font, menu music, the SEGA jingle, `MISS×TAKE` and `CLEAR` result screens, the 11-step first-run `ONBOARD` wizard and the "Ievan Polkka" tutorial.
+- **Audio through NDSP**: BGM, song previews, SFX and result voices; 3 save slots with autosave and CRC32.
+- **Two builds**: `diva3ds.3dsx` (New 3DS / New 2DS XL) and `diva3ds_o3ds.3dsx` (Old 3DS / Old 2DS, `GPU_RGBA4`).
+- **Stereoscopic 3D**, optional 3D banner and HOME Menu installation as a regular app (`diva3ds.cia`).
+- **Optional**: English translation (separate `english` pack), subtitles (`lyrics.bin`) and opening video (`opening.dvf`).
 
-## Что нужно
+## Requirements
+
+1. A Nintendo 3DS / 2DS console with CFW (Luma3DS) and the Homebrew Launcher.
+2. Your own copy of **Project DIVA extend (NPJH-50465)** — an `ISO` or an already extracted `PSP_GAME/USRDIR/media/afs` folder.
+3. DSP firmware file `<SD>:/3ds/dspfirm.cdc` (required for sound, see below).
+4. A computer with Python 3.9+ and [7-Zip](https://www.7-zip.org/) (`7z` in `PATH`). For xdelta translation patches, `xdelta3` is also needed.
+5. Optional: the **DIVA Fan Project** English translation — apply the patch to your own copy on your computer (see below).
+
+## Installation
+
+### 1. Prepare the image and translation
+
+Next to the installer there is an `input/` folder. Put **your own** image there:
+
+| What you have | What to put into `input/` |
+|---|---|
+| Original Japanese game | `game.iso` |
+| An image already patched with a translation (e.g. `*PATCHED.iso`) | `english.iso` |
+| Original + translated image as separate files | `game.iso` and `english.iso` (English takes priority) |
+| Original + xdelta3 translation patch | `game.iso` and `english.xdelta` (requires `xdelta3`) |
+
+- The installer never runs `.exe`, `.zip` or PSP plugin patches: apply the patch yourself in its program and name the resulting image `english.iso`.
+- The installer extracts **only five CPK archives** from the image (`diva2exdata`, `diva2exscript`, `diva2exsound`, `diva2exstarting`, `diva2exumddata`) and never copies the ISO itself.
+- If the archives are already extracted, no ISO is needed: pass the folder with `--afs <path>` (`-Afs` in PowerShell).
+- The English pack is installed to `<SD>:/diva3ds/english/` and takes priority over the Japanese archives. On older profiles the UI language can be switched in `OPTIONS → LANGUAGE`.
+
+### 2. Get a build
+
+Download a prebuilt package from the **Releases** section of this repository (the archive contains `install.sh` / `install.ps1` / `install.bat`, `3ds/diva3ds/*.3dsx` and `cias/diva3ds.cia`), or build it yourself (see "Building from source"). If you build from the repository, `make` places `diva3ds.3dsx` and `diva3ds_o3ds.3dsx` in the repository root, where the installer looks for them.
+
+### 3. Run the installer
+
+Insert the console's microSD card into the computer and run the installer from its folder:
+
+**Linux / macOS**
+```bash
+./install.sh
+# non-interactive:
+./install.sh --sd /media/$USER/3DS --model both --yes
+# if the archives are already extracted:
+./install.sh --sd /media/$USER/3DS --afs /path/to/PSP_GAME/USRDIR/media/afs --model both --yes
+# optional lyrics.bin / opening.dvf:
+./install.sh --sd /media/$USER/3DS --extras /path/to/extras --model both --yes
+```
+
+**Windows**
+```bat
+install.bat
+```
+or from PowerShell:
+```powershell
+.\install.ps1 -Sd E:\ -Model both -Yes
+.\install.ps1 -Sd E:\ -Afs D:\PSP_GAME\USRDIR\media\afs -Model both -Yes
+```
+
+The script copies the builds to `<SD>:/3ds/diva3ds/`, imports the 5 CPK archives to `<SD>:/miku3ds/data/psp_game/usrdir/media/afs/` (and the English pack to `<SD>:/diva3ds/english/`), copies `diva3ds.cia` to `<SD>:/cias/` and checks for `dspfirm.cdc`.
+
+### 4. DSP firmware (`dspfirm.cdc`)
+
+If `<SD>:/3ds/dspfirm.cdc` does not exist yet:
+
+1. On the 3DS press **L + Down + SELECT** (Rosalina menu).
+2. `Miscellaneous options → Dump DSP firmware`.
+3. Press **B** to exit.
+
+Without `dspfirm.cdc` there will be no sound.
+
+### 5. Launch
+
+- **Homebrew Launcher**: `3ds/diva3ds/diva3ds_o3ds.3dsx` (Old 3DS / Old 2DS) or `3ds/diva3ds/diva3ds.3dsx` (New 3DS / New 2DS XL).
+- **HOME Menu**: install `<SD>:/cias/diva3ds.cia` with **FBI** (copying the CIA alone does not install the app). Title ID `000400000D3E3700`. The game archives on the SD card are still required after installation.
+
+### Where everything goes on the SD card (manual setup)
+
+```text
+<SD>:/
+├── 3ds/
+│   ├── dspfirm.cdc                      # required for sound
+│   └── diva3ds/
+│       ├── diva3ds.3dsx                 # New 3DS / New 2DS XL
+│       └── diva3ds_o3ds.3dsx            # Old 3DS / Old 2DS
+├── miku3ds/data/psp_game/usrdir/media/afs/
+│   ├── diva2exdata.cpk                  # 5 archives from your image
+│   ├── diva2exscript.cpk
+│   ├── diva2exsound.cpk
+│   ├── diva2exstarting.cpk
+│   └── diva2exumddata.cpk
+├── diva3ds/
+│   ├── english/                         # optional: English CPK archives
+│   ├── lyrics.bin                       # optional: subtitles
+│   ├── opening.dvf                      # optional: opening video (~380 MB)
+│   └── save.bin / save2.bin / save3.bin # saves (created by the game)
+└── cias/diva3ds.cia                     # for installation with FBI
+```
+
+- Do **not** copy `<SD>:/diva3ds/m10_test` — that file enables the automated test instead of normal play.
+- The diagnostic log is written to `<SD>:/diva3ds/m10.log`.
+- `NEW GAME` takes an empty save slot. To free a slot, close the game and move its `saveN.bin` together with `.bak`, `.old` and `.tmp` to a backup folder.
+- Stereoscopic 3D in 3D scenes is controlled by the 3D slider; the zero position renders a single pass. An empty `<SD>:/diva3ds/no_stereo` file disables the allocation for the second eye.
+
+A short SD quick-start sheet is available in [`README_3DS.txt`](README_3DS.txt).
+
+### Optional files (subtitles and opening)
+
+Two optional files can be prepared from your own copy of the game:
+
+- `lyrics.bin` — song subtitles: `python3 tools/prepare_lyrics.py <diva.elf> lyrics.bin` (requires the ELF from your copy of NPJH-50465).
+- `opening.dvf` — opening video: `python3 tools/prepare_opening.py <Opening.pmf or your ISO> opening.dvf` (requires `ffmpeg`, `7z` and the Python `lz4` module).
+
+Put them in a folder and pass it to the installer with `--extras <folder>` (`-Extras` in PowerShell), or copy them manually to `<SD>:/diva3ds/`.
+
+## Controls
+
+| Screen | Buttons |
+|---|---|
+| Title | `START` or `A` — open the home menu |
+| Menus (HOME, SONG SELECT, DIFFICULTY, etc.) | D-pad — navigate, `A` — select/OK, `B` — back; `L`/`R` — see the hints at the bottom of the screen |
+| HOME, CHARACTER SELECT, DIVA ROOM | Circle Pad — rotate/zoom the character, `SELECT` — reset camera |
+| SONG SELECT | D-pad — song, `Y` — preview, `X` — PV watch mode, `R` — character/module select |
+| Rhythm game | Press `A`/`B`/`X`/`Y` (or touch the matching sector of the touch screen) when the notes reach the target; hold long notes |
+| During a song | `START` — pause, `SELECT` — return to song select |
+| Result | `A`/`B` — back to song list, `X` — retry |
+| Quit the app | `SELECT + START` |
+
+Button hints are always shown on the bottom screen.
+
+## Building from source
+
+### Dependencies
+
+- **3DS**: [devkitPro](https://devkitpro.org/) with `devkitARM`, `libctru`, `citro3d`, `3dstools` (`3dsxtool`, `smdhtool`, `picasso`), `libpng`, `liblz4`, `zlib`.
+- **PC build and tests**: GCC/Clang, `make`, `pkg-config`, SDL2, libpng16, liblz4, zlib, Python 3.
+- **CIA** (optional): `makerom`, `bannertool`, and `pycgfx` with `numpy`/`Pillow` (see below).
+
+### Commands
+
+```bash
+# 1) Point AFS at the extracted game archives (CPK from your image):
+#    after install.sh they live on the SD card; in Azahar use the default path below.
+export AFS="$HOME/.local/share/azahar-emu/sdmc/miku3ds/data/psp_game/usrdir/media/afs"
+
+# 2) PC build and tests (needs AFS)
+make pc            # build + CPK/ADX/game-logic tests
+make smoke         # smoke-test the game loop
+
+# 3) 3DS builds
+make 3ds           # diva3ds.3dsx      (New 3DS / New 2DS XL)
+make 3ds-o3ds      # diva3ds_o3ds.3dsx (Old 3DS / Old 2DS)
+
+# 4) Installable package
+make dist          # creates dist/ with the installer and 3DSX builds
+
+# 5) CIA for the HOME Menu (requires makerom, bannertool and pycgfx)
+make cia
+```
+
+- `DEVKITPRO` defaults to `/opt/devkitpro`; override it with `make 3ds DEVKITPRO=/your/path`.
+- `AFS` defaults to the Azahar path shown above; override it with `make pc AFS=/path/to/afs`.
+- During `make 3ds` the app icon (`build/icon.png`) and the 3D banner are generated **from your local game files** (`$(AFS)`); no game assets are stored in the repository.
+- For `make cia`, put `makerom` and `bannertool` in `PATH`, and place `pycgfx/` (with `main.py`) in the repository root or pass `PYCGFX=/path/main.py`; the banner Python is `BANNER_PYTHON` (default `python3`).
+- `build/labels.h` is generated automatically from `tools/menu_labels.py`.
+
+## Legal
+
+- **No game files are included in this repository**: no ISO images, CPK archives, `EBOOT`, translations, extracted textures/models/music, or builds containing original game art. You supply all of these from your own legally acquired copy.
+- **Hatsune Miku: Project DIVA extend** is © SEGA / © Crypton Future Media, Inc. / © DINGO. This project is not affiliated with SEGA, Crypton Future Media or DINGO.
+- The **English translation** was made by the *DIVA Fan Project* community; its patch is distributed by its authors under their own terms. This repository does not contain or redistribute translation files.
+- The screenshots in `docs/screenshots/` were captured in an emulator using the game copy and are shown for demonstration.
+- Third-party code: `src/enb/` (Enbaya/Enbrip, MIT, © 2020–2025 korenkonder) — license in [`src/enb/LICENSE`](src/enb/LICENSE).
+- The engine's own code (`src/`, `tools/`, `tests/`, installers) is released under the MIT license — see [`LICENSE`](LICENSE).
+
+## Credits
+
+- **korenkonder** — Enbaya/Enbrip (`src/enb/`) and Project DIVA format research.
+- **devkitPro** — devkitARM, libctru, citro3d, picasso.
+- **DIVA Fan Project** — the English translation.
+- Everyone who tested builds on Old and New 3DS consoles.
+
+---
+
+## Русский
+
+**diva3ds** — нативный движок на C11, который запускает PSP-игру **Hatsune Miku: Project DIVA extend (NPJH-50465)** на **Nintendo 3DS / 2DS** (Old и New). Без эмуляции PSP, GE и MIPS: движок сам читает оригинальные архивы игры (CPK/DSC/IGB/ADX/AIX) и рендерит всё через `citro3d`/PICA200.
+
+> **В репозитории нет файлов игры.** Для запуска нужна ваша собственная легальная копия Project DIVA extend (образ PSP-диска или распакованные архивы), а также прошивка DSP `dspfirm.cdc`. Переводы и образы игры здесь не распространяются.
+
+### Что нужно
 
 1. Консоль Nintendo 3DS / 2DS с CFW (Luma3DS) и Homebrew Launcher.
 2. Ваша собственная копия **Project DIVA extend (NPJH-50465)** — `ISO` или уже распакованная папка `PSP_GAME/USRDIR/media/afs`.
@@ -39,9 +225,9 @@
 4. Компьютер с Python 3.9+ и [7-Zip](https://www.7-zip.org/) (`7z` в PATH). Для xdelta-патча перевода — ещё `xdelta3`.
 5. Опционально: английский перевод **DIVA Fan Project** — применяете патч на компьютере к своей копии игры (см. ниже).
 
-## Установка
+### Установка
 
-### 1. Подготовьте образ и перевод
+#### 1. Подготовьте образ и перевод
 
 Рядом с установщиком есть папка `input/`. Положите туда **свой** образ:
 
@@ -57,11 +243,11 @@
 - Если архивы уже распакованы, ISO не нужен: укажите папку с ними через `--afs <путь>` (`-Afs` в PowerShell).
 - Пакет английского перевода кладётся в `<SD>:/diva3ds/english/` и имеет приоритет над японскими архивами. Язык интерфейса на старых профилях переключается в `OPTIONS → LANGUAGE`.
 
-### 2. Получите сборку
+#### 2. Получите сборку
 
-Возьмите готовую сборку из раздела **Releases** этого репозитория (архив содержит `install.sh` / `install.ps1` / `install.bat`, `3ds/diva3ds/*.3dsx`, `cias/diva3ds.cia`) или соберите сами — см. «Сборка из исходников». Для установки из репозитория после сборки положите `diva3ds.3dsx` и `diva3ds_o3ds.3dsx` в корень репозитория (туда их и кладёт `make`).
+Возьмите готовую сборку из раздела **Releases** этого репозитория (архив содержит `install.sh` / `install.ps1` / `install.bat`, `3ds/diva3ds/*.3dsx`, `cias/diva3ds.cia`) или соберите сами — см. «Сборка из исходников». При сборке из репозитория `make` кладёт `diva3ds.3dsx` и `diva3ds_o3ds.3dsx` в корень репозитория, где установщик их и ищет.
 
-### 3. Запустите установщик
+#### 3. Запустите установщик
 
 Вставьте microSD от консоли в компьютер и выполните из папки с установщиком:
 
@@ -86,9 +272,9 @@ install.bat
 .\install.ps1 -Sd E:\ -Afs D:\PSP_GAME\USRDIR\media\afs -Model both -Yes
 ```
 
-Скрипт копирует сборки в `<SD>:/3ds/diva3ds/`, импортирует 5 CPK в `<SD>:/miku3ds/data/psp_game/usrdir/media/afs/` (и английский пакет в `<SD>:/diva3ds/english/`), перенесёт `diva3ds.cia` в `<SD>:/cias/` и проверит наличие `dspfirm.cdc`.
+Скрипт копирует сборки в `<SD>:/3ds/diva3ds/`, импортирует 5 CPK в `<SD>:/miku3ds/data/psp_game/usrdir/media/afs/` (и английский пакет в `<SD>:/diva3ds/english/`), скопирует `diva3ds.cia` в `<SD>:/cias/` и проверит наличие `dspfirm.cdc`.
 
-### 4. Прошивка DSP (`dspfirm.cdc`)
+#### 4. Прошивка DSP (`dspfirm.cdc`)
 
 Если файла `<SD>:/3ds/dspfirm.cdc` ещё нет:
 
@@ -98,12 +284,12 @@ install.bat
 
 Без `dspfirm.cdc` звук работать не будет.
 
-### 5. Запуск
+#### 5. Запуск
 
 - **Homebrew Launcher**: `3ds/diva3ds/diva3ds_o3ds.3dsx` (Old 3DS / Old 2DS) или `3ds/diva3ds/diva3ds.3dsx` (New 3DS / New 2DS XL).
 - **HOME Menu**: установите `<SD>:/cias/diva3ds.cia` через **FBI** (простое копирование CIA приложение не устанавливает). ID `000400000D3E3700`. Архивы игры на SD нужны и после установки.
 
-### Куда что кладётся на SD-карте (ручная установка)
+#### Куда что кладётся на SD-карте (ручная установка)
 
 ```text
 <SD>:/
@@ -133,7 +319,7 @@ install.bat
 
 Краткая памятка для SD лежит в [`README_3DS.txt`](README_3DS.txt).
 
-### Опциональные файлы (субтитры и опенинг)
+#### Опциональные файлы (субтитры и опенинг)
 
 Два необязательных файла можно подготовить из своей копии игры:
 
@@ -142,7 +328,7 @@ install.bat
 
 Положите их в отдельную папку и передайте установщику `--extras <папка>` (`-Extras` в PowerShell), либо скопируйте вручную в `<SD>:/diva3ds/`.
 
-## Управление
+### Управление
 
 | Где | Кнопки |
 |---|---|
@@ -157,19 +343,18 @@ install.bat
 
 Подсказки по кнопкам всегда показаны на нижнем экране.
 
-## Сборка из исходников
+### Сборка из исходников
 
-### Зависимости
+**Зависимости**
 
 - **3DS**: [devkitPro](https://devkitpro.org/) с пакетами `devkitARM`, `libctru`, `citro3d`, `3dstools` (`3dsxtool`, `smdhtool`, `picasso`), `libpng`, `liblz4`, `zlib`.
 - **PC-сборка и тесты**: GCC/Clang, `make`, `pkg-config`, SDL2, libpng16, liblz4, zlib, Python 3.
-- **CIA** (необязательно): `makerom`, `bannertool`, и `pycgfx` с `numpy`/`Pillow` (см. ниже).
+- **CIA** (необязательно): `makerom`, `bannertool` и `pycgfx` с `numpy`/`Pillow` (см. ниже).
 
-### Команды
+**Команды**
 
 ```bash
-# 1) Сначала укажите путь к распакованным архивам игры (CPK из вашего образа):
-#    они же лежат на SD после install.sh или в папке Azahar:
+# 1) Укажите путь к распакованным архивам игры (CPK из вашего образа):
 export AFS="$HOME/.local/share/azahar-emu/sdmc/miku3ds/data/psp_game/usrdir/media/afs"
 
 # 2) ПК-сборка и тесты (нужен AFS)
@@ -193,7 +378,7 @@ make cia
 - Для `make cia` положите `makerom` и `bannertool` в `PATH`, а `pycgfx` (каталог `pycgfx/` с `main.py`) — в корень репозитория или укажите `PYCGFX=/путь/main.py`; Python для баннера — `BANNER_PYTHON` (по умолчанию `python3`).
 - `build/labels.h` генерируется автоматически из `tools/menu_labels.py`.
 
-## Правовая информация
+### Правовая информация
 
 - **В репозитории нет и не может быть файлов игры**: образов ISO, архивов CPK, `EBOOT`, переводов, извлечённых текстур/моделей/музыки, готовых сборок с оригинальной графикой. Всё это вы берёте из своей легальной копии.
 - **Hatsune Miku: Project DIVA extend** — © SEGA / © Crypton Future Media, Inc. / © DINGO. Проект не связан с SEGA, Crypton Future Media и DINGO.
@@ -202,26 +387,9 @@ make cia
 - Сторонний код: `src/enb/` (Enbaya/Enbrip, MIT, © 2020–2025 korenkonder) — лицензия в [`src/enb/LICENSE`](src/enb/LICENSE).
 - Код самого движка (`src/`, `tools/`, `tests/`, установщики) распространяется под лицензией MIT — см. [`LICENSE`](LICENSE).
 
-## Благодарности
+### Благодарности
 
 - **korenkonder** — Enbaya/Enbrip (`src/enb/`) и исследования форматов Project DIVA.
 - **devkitPro** — devkitARM, libctru, citro3d, picasso.
 - **DIVA Fan Project** — английский перевод игры.
 - Всем, кто тестировал сборки на Old и New 3DS.
-
----
-
-## English
-
-**diva3ds** is a native C11 engine that runs *Hatsune Miku: Project DIVA extend* (PSP, NPJH-50465) on a real Nintendo 3DS / 2DS without emulating PSP. It reads the original game archives (CPK/DSC/IGB/ADX/AIX) and renders through `citro3d`/PICA200.
-
-**This repository contains no game files.** You need your own legally acquired copy of the PSP game and the DSP firmware (`sdmc:/3ds/dspfirm.cdc`).
-
-Quick start:
-
-1. Put your own image in `input/game.iso` (optionally `input/english.iso`, or `input/english.xdelta` + `game.iso` for the DIVA Fan Project translation).
-2. Run `./install.sh` (Linux/macOS) or `install.bat` (Windows) with the 3DS SD card mounted, or use `--afs <dir>` for already extracted archives. Required tools: Python 3.9+, 7-Zip (`xdelta3` for xdelta patches).
-3. Install the `.3dsx` from `sdmc:/3ds/diva3ds/` via Homebrew Launcher, or install `cias/diva3ds.cia` with FBI.
-4. Build from source: `make pc`, `make smoke`, `make 3ds`, `make 3ds-o3ds`, `make dist`, `make cia` (see the Russian section above for details and dependencies).
-
-The engine code is MIT licensed; `src/enb/` is MIT © 2020–2025 korenkonder. Game content and translations are not included.

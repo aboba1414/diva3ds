@@ -1,93 +1,95 @@
 ====================================================================
  Hatsune Miku: Project DIVA extend — Native 3DS Engine (diva3ds)
- Быстрый запуск на Nintendo 3DS / 2DS
+ Quick Start for Nintendo 3DS / 2DS
 ====================================================================
 
-1. ЧТО НУЖНО
-------------
-- CFW (Luma3DS) и Homebrew Launcher.
-- Ваша собственная копия PSP-игры Project DIVA extend (NPJH-50465).
-- Файл прошивки DSP: <SD>:/3ds/dspfirm.cdc (см. раздел 4).
-- Опционально: английский перевод DIVA Fan Project (см. input/README.txt).
+1. WHAT YOU NEED
+----------------
+- CFW (Luma3DS) and the Homebrew Launcher.
+- Your own copy of the PSP game Project DIVA extend (NPJH-50465).
+- DSP firmware file: <SD>:/3ds/dspfirm.cdc (see section 4).
+- Optional: DIVA Fan Project English translation (see input/README.txt).
 
-2. УСТАНОВКА СКРИПТОМ
----------------------
-Положите образ игры в папку input рядом с установщиком (input/game.iso).
-Для перевода положите готовый пропатченный образ как input/english.iso или
-патч input/english.xdelta вместе с game.iso (см. input/README.txt).
-Нужны Python 3.9+ и 7-Zip (для english.xdelta — ещё xdelta3).
+2. INSTALL WITH THE SCRIPT
+--------------------------
+Put your game image into the input/ folder next to the installer (input/game.iso).
+For the translation, use a patched image as input/english.iso, or an
+input/english.xdelta patch together with game.iso (see input/README.txt).
+Requires Python 3.9+ and 7-Zip (and xdelta3 for english.xdelta).
 
 Linux / macOS:
   ./install.sh
-  # без интерактива:
+  # non-interactive:
   ./install.sh --sd /media/$USER/3DS --model both --yes
 
 Windows:
-  Дважды щёлкните install.bat
-  # или из PowerShell:
+  Double-click install.bat
+  # or from PowerShell:
   .\install.ps1 -Sd E:\ -Model both -Yes
 
-Установщик извлекает из образа только 5 архивов CPK и копирует сборки на SD.
-Ваш ISO никуда не копируется. Вместо образа можно указать уже распакованную
-папку через --afs. Установка CIA в HOME Menu через FBI — необязательный шаг.
+The installer extracts only the 5 CPK archives from your image and copies the
+builds to the SD card. Your ISO is never copied. An already extracted folder
+can be used instead of an image via --afs. Installing the CIA into the HOME
+Menu with FBI is an optional step.
 
-3. СТРУКТУРА НА microSD (если копировать вручную)
--------------------------------------------------
-<SD>:\
-├── 3ds\
-│   ├── dspfirm.cdc                     (обязательно для звука!)
-│   └── diva3ds\
+3. SD CARD LAYOUT (manual copy)
+-------------------------------
+<SD>:/
+├── 3ds/
+│   ├── dspfirm.cdc                     (required for audio!)
+│   └── diva3ds/
 │       ├── diva3ds_o3ds.3dsx           (Old 3DS / Old 2DS, GPU_RGBA4)
 │       └── diva3ds.3dsx                (New 3DS / New 2DS XL)
-├── miku3ds\data\psp_game\usrdir\media\afs\
-│   ├── diva2exdata.cpk                 (из вашего образа NPJH-50465)
+├── miku3ds/data/psp_game/usrdir/media/afs/
+│   ├── diva2exdata.cpk                 (from your NPJH-50465 image)
 │   ├── diva2exscript.cpk
 │   ├── diva2exsound.cpk
 │   ├── diva2exstarting.cpk
 │   └── diva2exumddata.cpk
-├── diva3ds\
-│   ├── english\                        (опционально: английские CPK-архивы)
-│   ├── lyrics.bin                      (опционально, субтитры)
-│   └── opening.dvf                     (опционально, опенинг ~380 МБ)
-└── cias\diva3ds.cia                    (опционально, для установки через FBI)
+├── diva3ds/
+│   ├── english/                        (optional: English CPK archives)
+│   ├── lyrics.bin                      (optional: subtitles)
+│   └── opening.dvf                     (optional: opening video ~380 MB)
+└── cias/diva3ds.cia                    (optional: install with FBI)
 
-Пакет diva3ds/english имеет приоритет над японскими архивами.
-На старых профилях язык интерфейса выбирается в Options.
+The diva3ds/english pack takes priority over the Japanese archives.
+On older profiles the UI language is selected in Options.
 
-ВАЖНО: не копируйте файл <SD>:\diva3ds\m10_test (он включает автотест).
+IMPORTANT: do not copy <SD>:/diva3ds/m10_test (it enables the automated test).
 
-4. ПРОШИВКА DSP (dspfirm.cdc)
+4. DSP FIRMWARE (dspfirm.cdc)
 -----------------------------
-Если файла <SD>:\3ds\dspfirm.cdc нет:
-  1. Нажмите L + Вниз + SELECT на 3DS (меню Rosalina)
-  2. Выберите "Miscellaneous options" -> "Dump DSP firmware"
-  3. Нажмите B для выхода
+If <SD>:/3ds/dspfirm.cdc is missing:
+  1. Press L + Down + SELECT on the 3DS (Rosalina menu)
+  2. Choose "Miscellaneous options" -> "Dump DSP firmware"
+  3. Press B to exit
 
-5. ЗАПУСК И УПРАВЛЕНИЕ
+5. LAUNCH AND CONTROLS
 ----------------------
-- Запуск из Homebrew Launcher: 3ds/diva3ds/diva3ds.3dsx (New 3DS) или
-  diva3ds_o3ds.3dsx (Old 3DS / 2DS).
-- Установка из HOME Menu: установите cias/diva3ds.cia через FBI.
-  Идентификатор 000400000D3E3700. Архивы игры на SD нужны и после установки.
-- Язык JP / EN: HOME -> OPTIONS -> LANGUAGE.
-- Выход в Homebrew Launcher: SELECT + START.
-- Лог диагностики: <SD>:\diva3ds\m10.log.
-- Сохранения: <SD>:\diva3ds\save.bin, save2.bin, save3.bin.
-  Для освобождения слота при закрытой игре перенесите его файл вместе с
-  .bak, .old и .tmp в резервную папку.
-- Стерео в 3D-сценах управляется ползунком 3D. Нулевое положение оставляет
-  один проход. Пустой файл <SD>:\diva3ds\no_stereo отключает выделение
-  памяти для второго глаза.
+- Homebrew Launcher: 3ds/diva3ds/diva3ds.3dsx (New 3DS / New 2DS XL) or
+  diva3ds_o3ds.3dsx (Old 3DS / Old 2DS).
+- HOME Menu: install cias/diva3ds.cia with FBI.
+  Title ID 000400000D3E3700. Game archives on the SD card are still required.
+- Language JP / EN: HOME -> OPTIONS -> LANGUAGE.
+- Quit to Homebrew Launcher: SELECT + START.
+- Diagnostic log: <SD>:/diva3ds/m10.log.
+- Saves: <SD>:/diva3ds/save.bin, save2.bin, save3.bin.
+  To free a slot, close the game and move its save file together with
+  .bak, .old and .tmp to a backup folder.
+- Stereo 3D in 3D scenes follows the 3D slider (zero position renders one
+  pass). An empty <SD>:/diva3ds/no_stereo file disables the second eye buffer.
+- Button hints are always shown on the bottom screen. Title: START or A.
 
 ====================================================================
- Quick Start (EN)
+ Быстрая памятка (RU)
 ====================================================================
-1. Put your own ISO in input/game.iso (optionally input/english.iso or
-   input/english.xdelta for the DIVA Fan Project translation).
-2. Run ./install.sh (Linux/macOS) or install.bat (Windows), or copy the files
-   as shown in the SD layout above.
-3. Make sure <SD>/3ds/dspfirm.cdc exists (Rosalina: L+Down+SELECT ->
-   Dump DSP firmware).
-4. Launch diva3ds_o3ds.3dsx (Old 3DS/2DS) or diva3ds.3dsx (New 3DS/2DS XL)
-   from Homebrew Launcher, or install cias/diva3ds.cia with FBI.
-5. Press SELECT+START to exit. Do NOT place m10_test in <SD>/diva3ds/.
+1. Положите свой образ в input/game.iso (для перевода — input/english.iso или
+   input/english.xdelta вместе с game.iso, см. input/README.txt).
+2. Запустите ./install.sh (Linux/macOS) или install.bat (Windows) — скрипт
+   скопирует сборки в <SD>:/3ds/diva3ds/ и 5 CPK из вашего образа в
+   <SD>:/miku3ds/data/psp_game/usrdir/media/afs/.
+3. Убедитесь, что есть <SD>:/3ds/dspfirm.cdc (Rosalina: L+Вниз+SELECT ->
+   Dump DSP firmware). Без него не будет звука.
+4. Запускайте diva3ds_o3ds.3dsx (Old 3DS/2DS) или diva3ds.3dsx (New 3DS/2DS XL)
+   из Homebrew Launcher, либо установите cias/diva3ds.cia через FBI.
+5. Выход: SELECT+START. Не копируйте m10_test в <SD>:/diva3ds/.

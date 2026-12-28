@@ -19,8 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-Note: third-party components have their own licenses; see src/enb/LICENSE
-(Enbaya/Enbrip, MIT, Copyright (c) 2020-2025 korenkonder). Game content
-(Project DIVA extend, its characters, music, artwork, text and translation
-patches) is not covered by this license and is not distributed here.

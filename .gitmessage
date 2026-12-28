@@ -1,0 +1,12 @@
+# <type>(<optional scope>): <summary, imperative, <=72 chars>
+#
+# Types: feat, fix, perf, refactor, docs, test, build, chore
+# Scopes: render, audio, ui, platform, formats, game, tools, installer, docs, o3ds, pc
+#
+# Body (what changed and why), wrapped at ~72 columns:
+#
+#
+# Footer (optional): Fixes #123 / Refs #123
+#
+# Rules: one logical change per commit; never commit game files, game-derived
+# assets, saves, translations or build outputs. See CONTRIBUTING.md.

@@ -206,6 +206,10 @@ make cia
 - Third-party code: `src/enb/` (Enbaya/Enbrip, MIT, © 2020–2025 korenkonder) — license in [`src/enb/LICENSE`](src/enb/LICENSE).
 - The engine's own code (`src/`, `tools/`, `tests/`, installers) is released under the MIT license — see [`LICENSE`](LICENSE).
 
+## Contributing
+
+Contributions are welcome! Commit message conventions (Conventional Commits), pull request rules and the list of required checks are described in [`CONTRIBUTING.md`](CONTRIBUTING.md); the PR description template lives in [`.github/pull_request_template.md`](.github/pull_request_template.md). Please never commit game files, game-derived assets, saves or build outputs. An optional commit template is provided in [`.gitmessage`](.gitmessage) (`git config commit.template .gitmessage`).
+
 ## Credits
 
 - **korenkonder** — Enbaya/Enbrip (`src/enb/`) and Project DIVA format research.
@@ -394,6 +398,10 @@ make cia
 - Скриншоты в `docs/screenshots/` сняты в эмуляторе с использованием вашей копии игры и приведены для демонстрации.
 - Сторонний код: `src/enb/` (Enbaya/Enbrip, MIT, © 2020–2025 korenkonder) — лицензия в [`src/enb/LICENSE`](src/enb/LICENSE).
 - Код самого движка (`src/`, `tools/`, `tests/`, установщики) распространяется под лицензией MIT — см. [`LICENSE`](LICENSE).
+
+### Участие в разработке
+
+Правила коммитов (Conventional Commits), требования к pull request и список проверок описаны в [`CONTRIBUTING.md`](CONTRIBUTING.md); шаблон PR — в [`.github/pull_request_template.md`](.github/pull_request_template.md), необязательный шаблон сообщения коммита — в [`.gitmessage`](.gitmessage) (`git config commit.template .gitmessage`). Не коммитьте файлы игры, извлечённые ассеты, сохранения и сборки.
 
 ### Благодарности
 

@@ -2,7 +2,7 @@
  Hatsune Miku: Project DIVA extend — Native 3DS Engine (diva3ds)
  Quick Start for Nintendo 3DS / 2DS
 ====================================================================
-
+ 
 1. WHAT YOU NEED
 ----------------
 - CFW (Luma3DS) and the Homebrew Launcher.

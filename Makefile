@@ -161,7 +161,7 @@ build/diva.bnr: tools/banner.py build/actor.cgfx | build
 	$(BANNER_PYTHON) tools/banner.py
 	bannertool makebanner -ci build/actor.cgfx -a build/silent.wav -o $@
 diva3ds.cia: build/diva3ds.elf build/extended.smdh build/diva.bnr tools/diva.rsf
-	makerom -f cia -ver 54 -target t -exefslogo -rsf tools/diva.rsf -elf $< -icon build/extended.smdh -banner build/diva.bnr -o $@
+	makerom -f cia -ver 55 -target t -exefslogo -rsf tools/diva.rsf -elf $< -icon build/extended.smdh -banner build/diva.bnr -o $@
 
 build/banner_model: tools/banner_model.c $(CORE) $(HEADERS) | build
 	$(CC) $(PC) $(filter %.c,$^) -lpng16 -llz4 -lm -o $@
@@ -176,7 +176,7 @@ public: build/diva3ds.elf build/diva3ds_o3ds.elf tools/diva.rsf
 	$(PYTHON) -c 'from PIL import Image; i=Image.open("build/public/icon.png"); b=Image.new("RGB",(256,128),(17,39,53)); b.paste(i.resize((96,96)),(80,16)); b.save("build/public/banner.png")'
 	$(PYTHON) tools/banner.py
 	bannertool makebanner -i build/public/banner.png -a build/silent.wav -o build/public/diva.bnr
-	bannertool makesmdh -s "diva3ds" -l "diva3ds 1.1" -p diva3ds -i build/public/icon.png -f "visible,allow3d,recordusage" -o build/public/icon.smdh
+	bannertool makesmdh -s "diva3ds" -l "diva3ds 1.1.1" -p diva3ds -i build/public/icon.png -f "visible,allow3d,recordusage" -o build/public/icon.smdh
 	3dsxtool $< build/public/3ds/diva3ds/diva3ds.3dsx --smdh=build/public/icon.smdh
 	3dsxtool build/diva3ds_o3ds.elf build/public/3ds/diva3ds/diva3ds_o3ds.3dsx --smdh=build/public/icon.smdh
-	makerom -f cia -ver 54 -target t -exefslogo -rsf tools/diva.rsf -elf $< -icon build/public/icon.smdh -banner build/public/diva.bnr -o build/public/cias/diva3ds.cia
+	makerom -f cia -ver 55 -target t -exefslogo -rsf tools/diva.rsf -elf $< -icon build/public/icon.smdh -banner build/public/diva.bnr -o build/public/cias/diva3ds.cia

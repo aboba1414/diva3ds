@@ -16,6 +16,7 @@ typedef struct {
   int pv[64], songs, sel, diff, module_count, mod_sel, pause_sel;
   int rhythm_sel, result_sel, home_sel, confirm_sel, title_sel, hit_se,
       option_sel;
+  unsigned entry_ms;
   unsigned graphics;
   bool fps60;
   bool test_catalog;

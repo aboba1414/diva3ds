@@ -1,3 +1,4 @@
+#include <math.h>
 #include "igb.h"
 #include "probe.h"
 #include "render/art.h"
@@ -62,8 +63,10 @@ int main(int argc, char **argv) {
          tex_offset(16, 0, 8) == 128 && tex_offset(16, 3, 4) == 37);
   Cpk c;
   assert(open_archive(&c, argv[1], 3));
-  float track[4][2];
-  assert(igb_sweep(&c,track) && track[3][0]>1.49f && track[3][1]>5.99f);
+  static EntryTrack track[ENTRY_TRACKS];
+  assert(igb_entry_tracks(&c,track));
+  assert(track[0].n==3 && track[0].key[2].angle[0]<-1079.f);
+  assert(track[43].key[2].scale[0]>12.f && track[75].key[3].pos[0]<-5.99f);
   unsigned count = 0, matched = 0;
   Texture t = {0};
   assert(!tex_open(&t, &c, "pv_start_67.txt") && !t.pixels);
@@ -89,6 +92,10 @@ int main(int argc, char **argv) {
   cpk_close(&c);
   assert(count == 199 && matched == 6);
   assert(catalog(&game, argv[1]) && game.songs == 37 && art_init(argv[1]));
+  for (unsigned i=0;i<4;i++) assert(art_entry_layer(i)->pixels);
+  assert(entry_sample(0,.75f).angle[0]<-530 && entry_sample(0,1.5f).angle[0]<-1079);
+  assert(fabsf(entry_sample(45,.1f).scale[0])<.0001f && entry_sample(45,.3f).scale[0]>1);
+  assert(entry_sample(43,1.3f).scale[0]>entry_sample(43,.7f).scale[0]);
   // A translucent sprite edge must never punch a hole in the opaque HUD.
   extern uint8_t hit_alpha[400 * 240];
   static uint16_t base_hud[400 * 240];

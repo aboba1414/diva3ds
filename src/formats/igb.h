@@ -1,6 +1,10 @@
 #pragma once
 #include "dsc.h"
 #include "tex.h"
+enum { ROOM_SCENE_BASE = -100, ROOM_SCENE_COUNT = 28 };
+static inline bool is_room_scene(int id) {
+  return id <= ROOM_SCENE_BASE && id > ROOM_SCENE_BASE - ROOM_SCENE_COUNT;
+}
 enum { MAX_VERT = 57344, MAX_MESH = 512, MAX_TEX = 128, MAX_BONE = 64 };
 typedef struct {
   float xyz[3], uv[2];
@@ -75,6 +79,7 @@ typedef struct {
 } Shot;
 Motion *motion_load(const char *root, int pv, const Scene *scene);
 void motion_free(Motion *m);
+bool room_pose(Motion *m, const Scene *s, float t, float out[][12]);
 bool motion_pose(Motion *m, const Scene *s, unsigned id, float t,
                  float out[][12]);
 bool motion_seq_pose(Motion *m, const Scene *s, unsigned slot, float t,
@@ -90,5 +95,6 @@ void face_pose(const Scene *s, Vertex *dst, unsigned actor,
                const FacePose pose[2]);
 void morph_apply(const Scene *s, Vertex *dst, unsigned actor, unsigned slot,
                  const float *weights);
+bool igb_sweep(Cpk *c, float keys[4][2]);
 bool igb_extract_tex(Cpk *c, const char *igb_name, const char *tex_substr,
                      Texture *out);

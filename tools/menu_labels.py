@@ -325,8 +325,8 @@ with open(sys.argv[1],'w') as out:
  room_menu_en = ['Layout','Present','Music Box','PV Gallery','Visual Library','Sleep Timer','Navigate Timer','Wake-up Timer']
  rec_menu_jp = ['総合プレイ情報','楽曲プレイ情報','エクストラプレイ情報','キャラクター機嫌確認','DIVAルームイベント','プロフィール設定','フレンド']
  rec_menu_en = ['Overall Info','Song Records','Extra Records','Character Mood','DIVA Room Events','Profile','Friends']
- opt_jp = ['PV BGM','SYSTEM BGM','SE','オートセーブ','インストールデータ','追加データインポート','前作データの引継ぎ','オーディオ遅延','ノーフェイル','言語']
- opt_en = ['PV BGM','SYSTEM BGM','SE','Autosave','Install Data','Import Data','2nd Transfer','Audio Offset','No Fail','Language']
+ opt_jp = ['PV BGM','SYSTEM BGM','SE','オートセーブ','インストールデータ','追加データインポート','前作データの引継ぎ','オーディオ遅延','ノーフェイル','言語','ボタン表示']
+ opt_en = ['PV BGM','SYSTEM BGM','SE','Autosave','Install Data','Import Data','2nd Transfer','Audio Offset','No Fail','Language','Note Style']
  opt_desc_jp = [
   ['ゲーム内の楽曲の','音量を変更する','ことができます。'],
   ['システムBGMの','音量を変更する','ことができます。'],
@@ -339,6 +339,7 @@ with open(sys.argv[1],'w') as out:
   ['ライフが0になっても','曲を続行します。',''],
   ['メニューの表示言語を','切り替えます。','(JP / EN)'],
  ]
+ opt_desc_jp.append(['リズムゲームの','ボタン表示を変更します。','3DS / PSP'])
  opt_desc_en = [
   ['Adjust rhythm game','music volume.',''],
   ['Adjust menu/system','BGM volume.',''],
@@ -351,6 +352,7 @@ with open(sys.argv[1],'w') as out:
   ['Continue song even','when life reaches 0.',''],
   ['Switch UI display','language (JP / EN).',''],
  ]
+ opt_desc_en.append(['Change note icons.', 'Controls stay the same.', '3DS / PSP'])
  edit_jp = ['エディットモード','エディットプレイ','エディット鑑賞']
  edit_en = ['Edit Mode','Edit Play','Edit Watch']
  edit_desc_jp = [

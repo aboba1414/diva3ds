@@ -157,8 +157,13 @@ static unsigned input(int mode) {
 static int game(const char *root, bool test) {
   if (!catalog(&g, root) || SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO))
     return 1;
+  const char *video_path="video.cfg";
   bool loaded_save = save_load(&g.save, profile_path(g.profile));
   g.has_save = loaded_save;
+  video_load(&g,video_path);
+
+  unsigned saved_graphics=g.graphics;
+  bool saved_fps=g.fps60;
   audio_load_sfx(&a, root);
   SDL_Window *w = SDL_CreateWindow("DIVA3DS    /    X A B Y   +   arrows",
                                    SDL_WINDOWPOS_CENTERED,
@@ -281,7 +286,7 @@ static int game(const char *root, bool test) {
       uint64_t el = SDL_GetTicks64() - boot_start;
       if (start_hit || cancel)
         boot_step = 4;
-      else if ((down & 2) || el >= (boot_step == 0 ? 3950 : 3300)) {
+      else if ((down & 6) || el >= (boot_step == 0 ? 3950 : 3300)) {
         boot_step++;
         boot_start = SDL_GetTicks64();
         el = 0;
@@ -303,7 +308,7 @@ static int game(const char *root, bool test) {
       if (mode == TITLE && cancel && !g.title_menu)
         quit = true;
       int off = g.save.audio_offset_ms, nf = g.save.no_fail,
-          lang = g.save.lang, old_as = g.save.autosave, pse = g.hit_se;
+          psp_notes = g.save.psp_notes, lang = g.save.lang, old_as = g.save.autosave, pse = g.hit_se;
       if (test && (frame == 1 || frame == 4 || frame == 7 || frame == 10 ||
                    frame == 13 || frame == 16 || frame == 19)) {
         if (frame == 1)
@@ -314,9 +319,17 @@ static int game(const char *root, bool test) {
       g.practice_keys = held;
       if (g.practice_hold && g.practice_ms < 600)
         g.practice_ms += dt_ms;
+      if (mode==ROOM_INSIDE) room_tick(&g,test);
       mode = front_input(&g, mode, down, start_hit,
                          mode == HOME ? false : cancel,
                          mode == HOME ? false : toggle_nf);
+      if (old==OPTIONS && (saved_graphics!=g.graphics || saved_fps!=g.fps60)) {
+
+        if (!test && !video_store(&g,video_path))
+          perror("video.cfg");
+        saved_graphics=g.graphics;
+        saved_fps=g.fps60;
+      }
       if ((old == SHOP || old == MODULE || old == MODULE_LIST) &&
           mode != SHOP && mode != MODULE && mode != MODULE_LIST)
         art_free_thumb();
@@ -388,7 +401,7 @@ static int game(const char *root, bool test) {
         SDL_UnlockAudioDevice(dev);
       }
       if (!test && old != ONBOARD && mode != ONBOARD && (off != g.save.audio_offset_ms || nf != g.save.no_fail ||
-                    lang != g.save.lang || old_as != g.save.autosave))
+                    psp_notes != g.save.psp_notes || lang != g.save.lang || old_as != g.save.autosave))
         save_store(&g.save, profile_path(g.profile));
       bool valid_pv = (g.sel >= 0 && g.sel < g.songs);
       // The full 512x512 start image is only consumed after confirmation.
@@ -412,11 +425,14 @@ static int game(const char *root, bool test) {
       }
       if (mode == NOTES)
         dsc_state_at(&g.chart, g.edit_cursor_us, &g.pv_state);
-      int want = (mode == HELP_SELECT && g.return_from_module == RESULT) ? 0
+      if (mode == ROOM_INSIDE && g.room_play && g.room_track >= 0 && g.room_track < g.songs && track == 10000 + g.pv[g.room_track] &&
+          opened && (played == total || a.music.failed))
+        room_finished(&g,a.music.failed);
+      int want = mode==ROOM_INSIDE && g.room_asleep ? 0 :
+                 (mode == HELP_SELECT && g.return_from_module == RESULT) ? 0
                  : mode == ROOM_INSIDE
-                     ? ((g.room_sub == 3 && g.room_play)
-                            ? g.pv[g.room_juke_sel]
-                            : -5)
+                     ? (g.room_play && g.room_track >= 0 && g.room_track < g.songs
+                            ? 10000 + g.pv[g.room_track] : -5)
                  : mode == ONBOARD && g.lesson ? 97
                  : mode == ONBOARD || mode == PV_START || !front_mode(mode) ? 0
                  : mode == TITLE || mode == DATA_INFO    ? -1
@@ -426,7 +442,7 @@ static int game(const char *root, bool test) {
                  : mode == EDIT || mode == EDIT_SELECT || mode == NOTES ? -7
                  : (mode == MENU || mode == MENU_DIFF || mode == CONFIRM ||
                     mode == HELP_SELECT)
-                     ? (g.preview_muted ? 0 : g.pv[g.sel])
+                     ? ((g.preview_muted || (mode==MENU && g.locked_row)) ? 0 : g.pv[g.sel])
                      : -2;
       if (track != want ||
           (opened && ((!a.preview_mode && played == total) || a.music.failed))) {
@@ -442,7 +458,7 @@ static int game(const char *root, bool test) {
       }
       if (want && !opened && (want < 0 || SDL_GetTicks64() - since >= 350)) {
         SDL_LockAudioDevice(dev);
-        opened = audio_preview(&a, root, want);
+        opened = want >= 10000 ? audio_edit_open(&a, root, want - 10000, 0) : audio_preview(&a, root, want);
         if (opened) {
           total = a.music.frames;
           rd = wr = played = und = previous = 0;
@@ -453,7 +469,11 @@ static int game(const char *root, bool test) {
         SDL_UnlockAudioDevice(dev);
         if (opened)
           SDL_PauseAudioDevice(dev, 0);
+        else if (mode == ROOM_INSIDE) g.room_play = false;
       }
+      if (opened && mode==ROOM_INSIDE && track>=10000 &&
+          (SDL_GetAudioDeviceStatus(dev)==SDL_AUDIO_PAUSED) != g.room_paused)
+        SDL_PauseAudioDevice(dev, g.room_paused);
       if (opened)
         fill();
       if (mode == PREPARE) {
@@ -663,7 +683,7 @@ static int game(const char *root, bool test) {
         SDL_Delay(2);
         continue;
       }
-      next_draw = now + SDL_GetPerformanceFrequency() / 30;
+      next_draw = now + SDL_GetPerformanceFrequency() / (g.fps60?60:30);
     }
     draw(&g, mode, t, top, bottom, held);
     if (mode == BOOT)

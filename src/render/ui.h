@@ -47,3 +47,17 @@ extern bool transparent_play;
 bool front_mode(int mode);
 int front_input(Game *g, int mode, unsigned down, bool start, bool back,
                 bool toggle);
+
+typedef struct {
+  unsigned index, zone, initial, count, changes[8], wrap;
+  bool ready, full;
+} RhythmTouch;
+// Eight calibrated coordinate/contact pairs in HID ring order.
+unsigned rhythm_touch_read(RhythmTouch *state, const volatile unsigned *pairs,
+                           unsigned latest, unsigned *pressed);
+
+bool rhythm_judge_batch(Game *g, int t, const RhythmTouch *touch,
+                        unsigned physical, unsigned down, unsigned up);
+
+enum { TELEPORT_MS = 1500 };
+void ui_teleport(uint16_t *top, unsigned ms);

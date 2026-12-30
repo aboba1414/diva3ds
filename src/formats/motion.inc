@@ -57,18 +57,23 @@ void motion_free(Motion *m) {
   motion_free(m->partner);
   free(m);
 }
-static void read_body(Stream *clips, File *f, const Rig *s, bool hair) {
+static void read_body(Stream *clips, File *f, const Rig *s, bool hair, bool room) {
   unsigned first = hair ? s->body_bones : 0,
            last = hair ? s->nb : s->body_bones;
   for (unsigned i = 0; i < f->count; i++) {
     Obj a = obj(f, i);
     if (!is(a, "igAnimation"))
       continue;
+    if (field(a,0)>=f->nn) continue;
+    const char *name=f->names[field(a,0)];
     unsigned index;
-    if (field(a, 0) >= f->nn ||
-        sscanf(f->names[field(a, 0)], "miku_song%u", &index) != 1 ||
-        index >= 64)
-      continue;
+    if (room) {
+      static const char *const actions[]={"stand_motion00","stand00_stretch01","stand00_walk01","stand00_dance","stand00_walk02","stand_motion01"};
+      for(index=0;index<6 && strcmp(name,actions[index]);index++) {}
+      if (index==6) continue;
+    }
+    else if (sscanf(name,"miku_song%u",&index)!=1) continue;
+    if(index>=64) continue;
     Stream *m = clips + index;
     Obj list = ref(f, a, 3);
     unsigned n = field(list, 0);
@@ -202,7 +207,7 @@ static void read_clip(Motion *m, Cpk *c, const char *name, const Rig *s) {
   if (b && cpk_extract(c, e, b, e->size, NULL, 0) && parse(&f, b, e->size)) {
     if (s) {
       bool hair = strstr(name, "head") != NULL;
-      read_body(hair ? m->hair : m->body, &f, s, hair);
+      read_body(hair ? m->hair : m->body, &f, s, hair, !strncmp(name,"stand",5) || !strncmp(name,"Ex_stand",8));
     } else
       read_cuts(m, &f);
   }
@@ -318,7 +323,15 @@ Motion *motion_load(const char *root, int pv, const Scene *s) {
       Rig main = {.nb = s->nb, .body_bones = s->body_bones};
       if(pv==-7) read_seq_file(m,&c,"ope00_00_00.igb",&main,false,false);
       memcpy(main.bones, s->bones, sizeof main.bones);
-      if (pv == -10 || pv == -11) {
+      if (is_room_scene(pv)) {
+        static const char *const files[] = {
+          "stand00_body.igb", "stand00_head00.igb",
+          "Ex_stand00_body.igb", "Ex_stand00_head00.igb",
+          "Ex_stand01_body.igb", "Ex_stand01_head00.igb"
+        };
+        for(unsigned i=0;i<6;i++)
+          read_clip(m,&c,files[i],&main);
+      } else if (pv == -10 || pv == -11) {
         read_seq_file(m, &c, "edit_base_body.igb", &main, false, false);
         if (s->nb > s->body_bones)
           read_seq_file(m, &c, "edit_base_head00.igb", &main, true, false);
@@ -491,6 +504,32 @@ bool motion_pose(Motion *m, const Scene *s, unsigned id, float t,
     mul3x4(out[i], world[i], inv);
   }
   return true;
+}
+/* Schedule complete actions at the native Enbaya rate, independent of FPS. */
+bool room_pose(Motion *m, const Scene *s, float t, float out[][12]) {
+  if (!m) return false;
+  static const unsigned order[]={0,2,1,5,3,4};
+  float period=0;
+  for (int i=0;i<6;i++) period+=m->body[i].duration;
+  if (!(period>0)) return false;
+  float local=fmodf(fmaxf(0,t),period);
+  for (int i=0;i<6;i++) {
+    unsigned k=order[i];
+    float d=m->body[k].duration;
+    if (local<d) {
+      if (!motion_pose(m,s,k+1,local,out)) return false;
+      /* Center long forward paths inside the room while retaining root motion. */
+      float offset=k==2 || k==4 ? 4.0f : k==3 ? 2.5f : 0.f;
+      // Anchor the actor in the aisle between the bed and the nearer chair.
+      for (unsigned j=0;j<s->nb;j++) {
+        out[j][3]-=4.15f;
+        out[j][11]-=offset;
+      }
+      return true;
+    }
+    local-=d;
+  }
+  return false;
 }
 bool motion_seq_pose_clamp(Motion *m, const Scene *s, unsigned slot, float t,
                            bool clamp, float out[][12]) {

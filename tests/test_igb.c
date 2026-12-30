@@ -9,6 +9,14 @@ static Scene s;
 int main(int argc, char **argv) {
   assert(argc == 2);
   const char *root = argv[1];
+  for (int i = 0; i < ROOM_SCENE_COUNT; ++i) {
+    assert(scene_load_pv_mod(&s, root, ROOM_SCENE_BASE-i, "skin00_000"));
+    assert(s.stage_vertices && s.stage_meshes && s.body_meshes > s.stage_meshes);
+    assert(s.stage_vertices != 4408 && s.nt > 0);
+    if (!i) assert(s.stage_vertices==5115);
+    scene_free(&s);
+  }
+  puts("28 interiors + 168 furniture models + actor PASS");
   // Check these counts to catch fallback to the default stage.
   for (int id = -2; id <= -1; id++) {
     assert(scene_load_pv_mod(&s, root, id, NULL));

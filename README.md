@@ -34,20 +34,24 @@ diva2exumddata.cpk
 
 The public build uses a generated badge. The animated character banner requires a local build with your own files. В публичной сборке используется нейтральная иконка. Баннер с персонажем доступен при локальной сборке из своих файлов.
 
+## Screenshots / Скриншоты · v1.1.1
+
+Azahar · Old 3DS · Autoplay / Автоигра
+
 | | |
 |---|---|
 | ![Title screen](docs/screenshots/title.png) | ![Home menu](docs/screenshots/home.png) |
-| ![Song select](docs/screenshots/song-select.png) | ![Rhythm game](docs/screenshots/gameplay.png) |
-| ![Difficulty and module](docs/screenshots/difficulty.png) | ![Result screen](docs/screenshots/result.png) |
+| ![Song select](docs/screenshots/song-select.png) | ![Stage entry effect](docs/screenshots/stage-entry.png) |
+| ![Rhythm gameplay and touch controls](docs/screenshots/gameplay.png) | ![Perfect score](docs/screenshots/result-score.png) |
 
 <details>
-<summary>More screenshots</summary>
+<summary>More screenshots / Ещё скриншоты</summary>
 
 | | |
 |---|---|
-| ![RHYTHM MODE](docs/screenshots/rhythm-mode.png) | ![Confirm](docs/screenshots/confirm.png) |
-| ![PV START](docs/screenshots/pv-start.png) | ![Rhythm game close-up](docs/screenshots/gameplay-2.png) |
-| ![Result score table](docs/screenshots/result-score.png) | |
+| ![Rhythm mode](docs/screenshots/rhythm-mode.png) | ![Difficulty and module](docs/screenshots/difficulty.png) |
+| ![Song confirmation](docs/screenshots/confirm.png) | ![PV start](docs/screenshots/pv-start.png) |
+| ![Gameplay close-up](docs/screenshots/gameplay-2.png) | ![Result animation](docs/screenshots/result.png) |
 
 </details>
 

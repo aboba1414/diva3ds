@@ -95,6 +95,14 @@ void face_pose(const Scene *s, Vertex *dst, unsigned actor,
                const FacePose pose[2]);
 void morph_apply(const Scene *s, Vertex *dst, unsigned actor, unsigned slot,
                  const float *weights);
-bool igb_sweep(Cpk *c, float keys[4][2]);
+enum { ENTRY_TRACKS=80, ENTRY_KEYS=6 };
+typedef struct {
+  float t, pos[3], angle[3], scale[3];
+} EntryKey;
+typedef struct {
+  unsigned n;
+  EntryKey key[ENTRY_KEYS];
+} EntryTrack;
+bool igb_entry_tracks(Cpk *c,EntryTrack tracks[ENTRY_TRACKS]);
 bool igb_extract_tex(Cpk *c, const char *igb_name, const char *tex_substr,
                      Texture *out);

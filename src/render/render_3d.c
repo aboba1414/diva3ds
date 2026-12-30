@@ -1,5 +1,7 @@
 #include "game/game.h"
 #include "render_3d.h"
+#include "art.h"
+#include "ui.h"
 #include "hud_pack.h"
 #include "igb.h"
 #include "probe.h"
@@ -79,6 +81,121 @@ void renderer_set_home_cam(float yaw_deg, float zoom) {
 #define WHITE {255, 255, 255, 255}
 #define NO_SKIN {0, 0, 0, 0}, {255, 0, 0, 0}
 #define EXTRA_VERTS 16
+// One dynamic strip per PSP cylinder and four batches of textured quads.
+// Both eyes share the same vertex data; build once after C3D_FrameBegin.
+enum { RING_SEG=48, RING_VERT=2*(RING_SEG+1), ENTRY_CAP=3*RING_VERT+6*(3+1+30+4) };
+static C3D_Tex entry_tex[5];
+static unsigned entry_ms, entry_end[4];
+static bool entry_ready;
+void renderer_set_entry(unsigned ms) { entry_ms=ms; }
+
+static void entry_init(void) {
+  if (entry_sample(0,1.5f).t<1.49f) return;
+  for (unsigned i=0;i<5;i++) {
+    const Texture *src=art_entry_layer(i);
+    if (i<4 && (!src || !src->pixels)) return;
+    unsigned w=src?src->pw:8,h=src?src->ph:8;
+    C3D_Tex *tex=entry_tex+i;
+    if (!C3D_TexInit(tex,w,h,GPU_RGBA8)) return;
+    if (src) memcpy(tex->data,src->pixels,w*h*4);
+    else memset(tex->data,255,w*h*4);
+    GSPGPU_FlushDataCache(tex->data,w*h*4);
+    C3D_TexSetFilter(tex,GPU_LINEAR,GPU_LINEAR);
+    unsigned wrap=i<2?GPU_REPEAT:GPU_CLAMP_TO_EDGE;
+    C3D_TexSetWrap(tex,wrap,wrap);
+  }
+  entry_ready=true;
+}
+
+static Vertex *entry_quad(Vertex *dst,float l,float top,float r,float b,
+                          float u0,float v0,float u1,float v1,u32 color) {
+  static const unsigned corners[6]={0,1,2,2,1,3};
+  for (unsigned i=0;i<6;i++) {
+    unsigned c=corners[i];
+    *dst=(Vertex){{c&1?r:l,c&2?b:top,0},{c&1?u1:u0,c&2?v1:v0},WHITE,NO_SKIN};
+    memcpy(dst->color,&color,4);
+    dst++;
+  }
+  return dst;
+}
+static void build_entry(float t) {
+  Vertex *first=vbo+scene->nv+EXTRA_VERTS,*p=first;
+  for (unsigned id=0;id<3;id++) {
+    EntryKey k=entry_sample(id,t);
+    float rad=.01745329252f;
+    float cx=cosf(k.angle[0]*rad),sx=sinf(k.angle[0]*rad);
+    float cy=cosf(k.angle[1]*rad),sy=sinf(k.angle[1]*rad);
+    float cz=cosf(k.angle[2]*rad),sz=sinf(k.angle[2]*rad);
+    float ux=cz*cy,uy=sz*cy,uz=-sy;
+    float vx=cz*sy*sx-sz*cx,vy=sz*sy*sx+cz*cx,vz=cy*sx;
+    float wx=cz*sy*cx+sz*sx,wy=sz*sy*cx-cz*sx,wz=cy*cx;
+    float a=k.scale[0],b=0,scroll=entry_sample(75+id,t).pos[0];
+    for (unsigned i=0;i<=RING_SEG;i++) {
+      for (int side=0;side<2;side++) {
+        float h=side?k.scale[1]:-k.scale[1];
+        float z=a*uz+b*wz+h*vz;
+        float s=1420.f/(41.29f-z);
+        float x=200+s*(a*ux+b*wx+h*vx),y=120-s*(a*uy+b*wy+h*vy);
+        *p=(Vertex){{x,y,0},{6.f*i/RING_SEG+scroll,side},WHITE,NO_SKIN};
+        p->color[3]=z<0?138:255;
+        p++;
+      }
+      // One angular step, 2*pi/48.
+      float next=a*.991444861f-b*.130526192f;
+      b=b*.991444861f+a*.130526192f;
+      a=next;
+    }
+  }
+  for (int i=0;i<3;i++) {
+    int x=i==0?22:i==1?64:289;
+    float y=entry_sample(i?78:74,t).pos[1];
+    p=entry_quad(p,x,21,x+89,224,0,1+y,1,y,i==1?0x80ffffff:0x42ffffff);
+  }
+  entry_end[0]=p-first;
+  float half=32*entry_sample(45,t).scale[0];
+  if (half>0)
+    p=entry_quad(p,92-half,80-half,92+half,80+half,0,1,1,0,0xc0ffffff);
+  entry_end[1]=p-first;
+  for (unsigned i=44;i<74;i++) {
+    if (i==45 || i==47) continue;
+    EntryKey v=entry_sample(i,t);
+    float s=1420.f/(41.29f-v.pos[2]);
+    float size=s*v.scale[0]*(i>=67?.55f:.32f);
+    if (size<.5f) continue;
+    float x=200+v.pos[0]*s,y=120-(v.pos[1]-4.69f)*s;
+    p=entry_quad(p,x-size,y-size,x+size,y+size,0,0,1,1,0xe0ffff68);
+  }
+  entry_end[2]=p-first;
+  EntryKey light=entry_sample(43,t);
+  float rx=light.scale[0]*26,ry=light.scale[2]*34;
+  for (int x=-1;x<=1;x+=2)
+    for (int y=-1;y<=1;y+=2)
+      p=entry_quad(p,200,120,200+x*fminf(rx,200),120+y*fminf(ry,101),1,1,1-fminf(rx,200)/rx,1-fminf(ry,101)/ry,0xffffffff);
+  entry_end[3]=p-first;
+  GSPGPU_FlushDataCache(first,(p-first)*sizeof(Vertex));
+}
+
+static void draw_entry(void) {
+  unsigned base=scene->nv+EXTRA_VERTS;
+  C3D_AlphaTest(false,GPU_ALWAYS,0);
+  C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_SRC_ALPHA,GPU_ONE,GPU_ONE,GPU_ZERO);
+  C3D_TexBind(0,entry_tex+1);
+  for (unsigned i=0;i<3;i++)
+    C3D_DrawArrays(GPU_TRIANGLE_STRIP,base+i*RING_VERT,RING_VERT);
+  unsigned start=3*RING_VERT;
+  static const unsigned tex[]={0,3,4,2};
+  for (unsigned i=0;i<4;i++) {
+    if (entry_end[i]>start) {
+      C3D_TexBind(0,entry_tex+tex[i]);
+      C3D_DrawArrays(GPU_TRIANGLES,base+start,entry_end[i]-start);
+    }
+    start=entry_end[i];
+  }
+  C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_SRC_ALPHA,GPU_ONE_MINUS_SRC_ALPHA,
+                 GPU_SRC_ALPHA,GPU_ONE_MINUS_SRC_ALPHA);
+  C3D_AlphaTest(true,GPU_GREATER,16);
+}
+
 static const Vertex quad[] = {
     {{0, 0, 0}, {0, 1}, WHITE, NO_SKIN},
     {{400, 0, 0}, {400.f / 512, 1}, WHITE, NO_SKIN},
@@ -185,7 +302,7 @@ bool renderer_set_pv(const char *root, int pv, const char *mod, FILE *log) {
             scene->nb, scene->body_bones, scene->nt);
     fflush(log);
   }
-  vbo = linearAlloc((scene->nv + EXTRA_VERTS) * sizeof *vbo);
+  vbo = linearAlloc((scene->nv + EXTRA_VERTS + (pv==-1?ENTRY_CAP:0)) * sizeof *vbo);
   indices = linearAlloc(scene->ni * 2);
   if (!vbo || !indices)
     goto fail;
@@ -335,6 +452,7 @@ bool renderer_open(const char *root, FILE *log) {
     goto fail;
   memset(hud.data, 0, 512 * 256 * 4);
   GSPGPU_FlushDataCache(hud.data, 512 * 256 * 4);
+  entry_init();
   C3D_TexSetFilter(&hud, GPU_NEAREST, GPU_NEAREST);
   C3D_TexSetWrap(&hud, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
   {
@@ -475,6 +593,8 @@ bool renderer_draw(float time, const PvState *pv, uint16_t *overlay,
                   pv ? hit_alpha : NULL);
     GSPGPU_FlushDataCache(out+512*start,512*(240-start)*sizeof *out);
   }
+  bool arriving=entry_ms>=ENTRY_DIM_MS && current_pv==-1 && !pv && entry_ready;
+  if (arriving) build_entry((entry_ms-ENTRY_DIM_MS)*.001f);
   u32 sky = chance ? 0xf8d888ffu : 0x78c0efffu;
   if (!pv)
     sky = is_title            ? 0xffffffffu
@@ -698,7 +818,7 @@ bool renderer_draw(float time, const PvState *pv, uint16_t *overlay,
                    GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA,
                    GPU_ONE_MINUS_SRC_ALPHA);
     /* Pass 2: GPU-skinned body meshes */
-    bool title_sil = is_title;
+    bool title_sil = is_title || arriving;
     if (title_sil) {
       C3D_TexEnv *env = C3D_GetTexEnv(0);
       C3D_TexEnvInit(env);
@@ -706,7 +826,7 @@ bool renderer_draw(float time, const PvState *pv, uint16_t *overlay,
       C3D_TexEnvFunc(env, C3D_RGB, GPU_REPLACE);
       C3D_TexEnvSrc(env, C3D_Alpha, GPU_TEXTURE0, 0, 0);
       C3D_TexEnvFunc(env, C3D_Alpha, GPU_REPLACE);
-      C3D_TexEnvColor(env, 0xffddef81u);
+      C3D_TexEnvColor(env, arriving ? 0xffffffb0u : 0xffddef81u);
     }
     use_skin_pipeline();
     C3D_Mtx m_char = m;
@@ -820,6 +940,7 @@ bool renderer_draw(float time, const PvState *pv, uint16_t *overlay,
     Mtx_OrthoTilt(&m, 0, 400, 240, 0, -1, 1, false);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, loc, &m);
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    if (arriving) draw_entry();
     if (!pv && overlay_mode == 1) {
       /* Dim background behind CONFIRM popup */
       C3D_TexEnv *env = C3D_GetTexEnv(0);
@@ -926,6 +1047,8 @@ void renderer_close(void) {
     result_panel.data = NULL;
     result_ok = false;
   }
+  for (unsigned i=0;i<5;i++) if (entry_tex[i].data) { C3D_TexDelete(&entry_tex[i]); entry_tex[i].data=NULL; }
+  entry_ready=false;
   if (hud.data) {
     C3D_TexDelete(&hud);
     hud.data = NULL;

@@ -1690,9 +1690,12 @@ int main(void) {
           750u + (g.result_phase1_ms ? g.result_phase1_ms : 3000u) + 2000u;
       if (teleport_start) {
         unsigned ms=osGetTime()-teleport_start;
-        fa=ms<=1333 ? 0 : ms>=TELEPORT_MS ? 255 : (int)(ms-1333)*255/(TELEPORT_MS-1333);
-        fw=true;
+        fw=ms>=ENTRY_DIM_MS;
+        fa=!fw ? 184-(int)ms*184/ENTRY_DIM_MS :
+            ms<=TELEPORT_MS-100 ? 0 : ms>=TELEPORT_MS ? 255 :
+            (int)(ms-(TELEPORT_MS-100))*255/100;
       }
+      renderer_set_entry(teleport_start ? (unsigned)(osGetTime()-teleport_start) : 0);
       renderer_set_fade(fa, fw);
       renderer_set_result_rank(g.result_rank);
       renderer_set_home_cam(
@@ -1720,7 +1723,7 @@ int main(void) {
     const u64 period = SYSCLOCK_ARM11 / (g.fps60?60:30);
     // Latch input and timer invalidations before skipping a render slot.
     static bool pending_ui, pending_bottom;
-    pending_ui |= teleport_start || down || up || raw || ui_timer_expired;
+    pending_ui |= down || up || raw || ui_timer_expired;
     pending_bottom |= shop_timer_expired;
     if (mode == PLAY || mode == DEMO || front || mode == RESULT) {
       u64 now=svcGetSystemTick();
@@ -1763,7 +1766,9 @@ int main(void) {
                         g.result_ms >= (g.result_phase1_ms ? g.result_phase1_ms : 3000u) + 750u &&
                         g.result_ms <= (g.result_phase1_ms ? g.result_phase1_ms : 3000u) + 4600u);
     bool controls_only=false;
-    if (shown != mode) {
+    static bool entry_shown;
+    if (shown != mode || entry_shown != !!teleport_start) {
+      entry_shown=!!teleport_start;
       top_dirty = true;
       bot_refresh = 2;
     } else if ((!front && mode!=PAUSED) || !use_gpu || pending_ui || result_anim) {
@@ -1787,8 +1792,10 @@ int main(void) {
               : (uint16_t *)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
       uint16_t *bot_fb =
           (uint16_t *)gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, NULL, NULL);
+      g.entry_ms=teleport_start ? 1+(unsigned)(osGetTime()-teleport_start) : 0;
       draw(&g, teleport_start ? MENU : mode, t, top_fb, bottom_image, held);
-      if (teleport_start) ui_teleport(top_fb,osGetTime()-teleport_start);
+
+      g.entry_ms=0;
       if (mode == BOOT)
         art_boot(top_fb, root, boot_step, boot_alpha);
       int bx0 = 0, bx1 = 0;

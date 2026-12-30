@@ -10,7 +10,7 @@
 #include <string.h>
 static Cpk data;
 static Texture arrival[4];
-static float sweep[4][2];
+static EntryTrack entry[ENTRY_TRACKS];
 static Texture thumbs[2], sprite, pv_start_tex, tgt_glow, tgt_ring, tgt_arrow,
     pointer, load_base, line_btn[4];
 /* Lazy 2-slot atlas cache: hdr slot = 8 (menu_title_modl), thumb slot = 0..7 */
@@ -1883,6 +1883,7 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
     goto draw_popup;
   }
 
+  if (mode==MENU && g->entry_ms) goto song_chrome;
   /* ==================== MENU / MENU_DIFF sub-header pill ==================== */
   if (mode == MENU || mode == MENU_DIFF) {
     part(BAR, 160, 200, 30, 13, 6, 25);
@@ -2054,6 +2055,7 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
     } else {
       part(INFO, 230, 0, 102, 12, 336, 233);
     }
+song_chrome: ;
     /* ACHIEVEMENT % positioned cleanly BELOW header bar with dark backing */
     unsigned pct = song_achievement_pct(g);
     part(NUMBER, 0, 0, 208, 20, 272, 24);
@@ -2843,7 +2845,7 @@ bool art_init(const char *root) {
   }
   static const char *const layers[]={"hom_e01_font","hom_e01_ring",
                                     "hom_e01_shine_03","hom_e02window"};
-  igb_sweep(&data,sweep);
+  igb_entry_tracks(&data,entry);
   for (int i=0;i<4;i++) {
     Texture *t=&arrival[i];
     if (!igb_extract_tex(&data,"effect_mode.igb",layers[i],t)) continue;
@@ -3491,47 +3493,25 @@ void art_burst(uint16_t *dst, int x, int y, int dt) {
   }
 }
 
-// Project the HOM_00 layers onto the menu HUD. Time is independent of FPS.
-void ui_teleport(uint16_t *top,unsigned ms) {
-  if (!ms || ms>=TELEPORT_MS) return;
-  float t=ms*.001f, travel=4*t;
-  if (sweep[3][0]>0) {
-    unsigned k=0;
-    while (k<2 && t>sweep[k+1][0]) k++;
-    float u=(t-sweep[k][0])/(sweep[k+1][0]-sweep[k][0]);
-    travel=sweep[k][1]+u*(sweep[k+1][1]-sweep[k][1]);
+// Euler angles are unwrapped degrees. Shortest-arc interpolation would
+// discard the full turns of the three HOM_00 cylinders.
+EntryKey entry_sample(unsigned id,float t) {
+  if (id>=ENTRY_TRACKS) return (EntryKey){0};
+  const EntryTrack *tr=entry+id;
+  unsigned j=0;
+  while (j+1<tr->n && tr->key[j+1].t<=t) ++j;
+  EntryKey a=tr->key[j];
+  if (j+1>=tr->n || a.t>=t) return a;
+  const EntryKey *b=&tr->key[j+1];
+  float f=(t-a.t)/(b->t-a.t);
+  for (unsigned k=0;k<3;k++) {
+    a.pos[k]+=(b->pos[k]-a.pos[k])*f;
+    a.angle[k]+=(b->angle[k]-a.angle[k])*f;
+    a.scale[k]+=(b->scale[k]-a.scale[k])*f;
   }
-  int shift=(int)(travel*60);
-  unsigned old=judge_alpha;
-  judge_alpha=ms<170 ? ms*220/170 : 220;
-  for (int i=0;i<2;i++) {
-    int x=i?248:48;
-    blit(top,240,x,32+i*74,104,82,&arrival[3],0,0,128,128);
-    blit(top,240,i?276:70,18,62,204,&arrival[0],0,(shift+i*50)%65,128,192);
-  }
-  for (int i=0;i<3;i++) {
-    int y=28+(int)((ms*3/20+i*63)%164);
-    int offset=(shift+i*81)%256;
-    blit(top,240,72,y,256-offset,23,&arrival[1],offset,0,256-offset,64);
-    if (offset) blit(top,240,328-offset,y,offset,23,&arrival[1],0,0,offset,64);
-  }
-  judge_alpha=old;
-  if (ms<=630) return;
-  int radius=8+(int)(travel*23);
-  unsigned level=ms<1000 ? (ms-630)*255/370 : 255;
-  for (int x=200-radius-48;x<200+radius+48;x++) {
-    if ((unsigned)x>=400) continue;
-    int edge=radius-abs(x-200);
-    for (int y=17;y<224;y++) {
-      unsigned glow=0;
-      if (arrival[2].pixels && arrival[2].w==128 && arrival[2].h==128)
-        glow=tex_get(&arrival[2],127-abs(edge)*2%128,127-abs(y-120))&255;
-      unsigned a=edge>=0 ? 255 : glow*(48+edge)/48;
-      if (!a) continue;
-      unsigned i=x*240+239-y;
-      unsigned white=edge>36?31:edge>0?edge*31/36:0;
-      top[i]=(white<<11)|(63<<5)|31;
-      ui_alpha[i]=a*level/255;
-    }
-  }
+  return a;
+}
+
+const Texture *art_entry_layer(unsigned i) {
+  return i<4 ? &arrival[i] : NULL;
 }

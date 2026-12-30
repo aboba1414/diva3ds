@@ -1460,39 +1460,48 @@ bool igb_extract_tex(Cpk *c, const char *igb_name, const char *tex_substr,
 }
 #include "motion.inc"
 
-// The scrolling bands share a four-key horizontal translation in HOM_00.
-bool igb_sweep(Cpk *c,float keys[4][2]) {
-  memset(keys,0,sizeof(float)*8);
+// HOM_00 effect_mode.igb stores three cylinder tracks, billboard transforms
+// and UV animation. Preserve file order, including coincident step keys.
+bool igb_entry_tracks(Cpk *c,EntryTrack tracks[ENTRY_TRACKS]) {
+  memset(tracks,0,sizeof(*tracks)*ENTRY_TRACKS);
   const CpkEntry *e=cpk_find(c,"effect_mode.igb");
   if (!e || e->size>2*1024*1024) return false;
   uint8_t *buf=malloc(e->size);
   File f={0};
-  bool found=false;
-  if (buf && cpk_extract(c,e,buf,e->size,NULL,0) && parse(&f,buf,e->size)) {
-    for (unsigned i=0;i<f.count;i++) {
-      Obj a=obj(&f,i);
-      if (!is(a,"igTransformSequence1_5")) continue;
-      Obj tl=ref(&f,a,11), pl=ref(&f,a,0);
-      if (field(tl,0)!=4 || field(pl,0)!=4) continue;
-      Obj times=ref(&f,tl,2), xyz=ref(&f,pl,2);
-      if (times.len<32 || xyz.len<48) continue;
-      float track[4][2];
-      bool ok=true;
-      for (int j=0;j<4;j++) {
-        float x;
-        memcpy(&x,xyz.p+j*12,4);
-        float t=seconds(times,j);
-        if (!(t>=0 && t<=1.51f && x<=0 && x>=-6.01f) ||
-            (j && t<=track[j-1][0])) {ok=false; break;}
-        track[j][0]=t;
-        track[j][1]=-x;
+  unsigned count=0;
+  bool ok=false;
+  if (!buf || !cpk_extract(c,e,buf,e->size,NULL,0) || !parse(&f,buf,e->size))
+    goto finish;
+  for (unsigned i=0;i<f.count;i++) {
+    Obj seq=obj(&f,i);
+    if (!is(seq,"igTransformSequence1_5")) continue;
+    if (count>=ENTRY_TRACKS) goto finish;
+    Obj tl=ref(&f,seq,11), times=ref(&f,tl,2);
+    unsigned n=field(tl,0);
+    if (n<2 || n>ENTRY_KEYS || times.len<n*8) goto finish;
+    EntryTrack *tr=&tracks[count++];
+    tr->n=n;
+    for (unsigned j=0;j<n;j++) {
+      float t=seconds(times,j);
+      if (!(t>=0 && t<=1.51f) || (j && t<tr->key[j-1].t)) goto finish;
+      tr->key[j].t=t;
+    }
+    for (unsigned k=0;k<(count>74?1u:3u);k++) {
+      Obj list=ref(&f,seq,k), data=ref(&f,list,2);
+      unsigned stride=k==1?16:12;
+      if (field(list,0)<n || data.len<n*stride) goto finish;
+      for (unsigned j=0;j<n;j++) {
+        EntryKey *v=&tr->key[j];
+        float *out=k==0?v->pos:k==1?v->angle:v->scale;
+        memcpy(out,data.p+j*stride,12);
+        for (unsigned m=0;m<3;m++)
+          if (!isfinite(out[m]) || fabsf(out[m])>(k==1?3600.f:32.f)) goto finish;
       }
-      if (!ok || track[0][1]>.01f || track[3][1]<5.99f) continue;
-      memcpy(keys,track,sizeof track);
-      found=true;
-      break;
     }
   }
+  ok=count==ENTRY_TRACKS;
+finish:
+  if (!ok) memset(tracks,0,sizeof(*tracks)*ENTRY_TRACKS);
   free(f.names); free(f.obj); free(f.material); free(buf);
-  return found;
+  return ok;
 }

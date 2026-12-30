@@ -59,5 +59,4 @@ unsigned rhythm_touch_read(RhythmTouch *state, const volatile unsigned *pairs,
 bool rhythm_judge_batch(Game *g, int t, const RhythmTouch *touch,
                         unsigned physical, unsigned down, unsigned up);
 
-enum { TELEPORT_MS = 1500 };
-void ui_teleport(uint16_t *top, unsigned ms);
+enum { ENTRY_DIM_MS = 150, TELEPORT_MS = ENTRY_DIM_MS + 1500 };

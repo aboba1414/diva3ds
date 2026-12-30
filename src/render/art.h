@@ -1,5 +1,8 @@
 #pragma once
 #include "game/game.h"
+#include "igb.h"
+const Texture *art_entry_layer(unsigned i);
+EntryKey entry_sample(unsigned id,float t);
 bool art_init(const char *root);
 bool art_select(int pv);
 bool art_select_edit(int pv, bool use_edit_bg);

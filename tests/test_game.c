@@ -11,11 +11,10 @@
 static Game g;
 static Audio a;
 static void boundaries(void) {
-  static uint16_t top[400*240];
+
   assert(ui_touch(BOOT,82,120)==2 && ui_touch(BOOT,238,120)==4);
   assert(!ui_touch(BOOT,82,220) && !ui_touch(BOOT,160,120));
-  ui_teleport(top,1300);
-  assert(top[200*240+120]==0xffff && !top[200*240] && !top[200*240+239]);
+
   RhythmTouch touch={0};
   unsigned r[16]={0}, pulse=0;
   assert(!rhythm_touch_read(&touch,r,6,&pulse));

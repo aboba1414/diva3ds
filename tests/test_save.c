@@ -35,7 +35,10 @@ int main(int argc, char **argv) {
   assert(!save_update(&s, 5, 3, 99000, 80, 9100, 3));
   s.audio_offset_ms = 200;
   s.no_fail = 1;
+  assert(!s.psp_notes);
+  s.psp_notes = 1;
   s.total_dp = 1234567;
+  s.sleep_minutes=35; s.wake_song=36; s.wake_minute_plus_one=1440;
   s.lang = 5;
   s.autosave = 7;
   s.pv_bgm_vol = 83;
@@ -45,10 +48,11 @@ int main(int argc, char **argv) {
   SaveData r;
   const char *backup="/tmp/diva3ds_test_save.bin.bak";
   assert(rename(path,backup)==0);
-  assert(save_load(&r,path) && r.total_dp==1234567);
+  assert(save_load(&r,path) && r.total_dp==1234567 && r.psp_notes == 1);
   assert(rename(backup,path)==0);
   assert(save_load(&r, path));
   assert(r.total_dp == 1234567);
+  assert(r.sleep_minutes==35 && r.wake_song==36 && r.wake_minute_plus_one==1440);
   assert(r.slots[5][3].score == 125000 && r.slots[5][3].plays == 2);
   assert(r.audio_offset_ms == 150 && r.no_fail == 1 && r.lang == 1 &&
          r.autosave == 1 && r.pv_bgm_vol == 80 && r.help_stock[0] == 9);

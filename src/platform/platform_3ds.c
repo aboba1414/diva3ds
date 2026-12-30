@@ -1,5 +1,8 @@
+#include <math.h>
 #include "audio/audio_engine.h"
 #include "probe.h"
+#include "igb.h"
+#include "game/shop_data.h"
 #include "render/art.h"
 #include "render/render_3d.h"
 #include "video/movie.h"
@@ -413,6 +416,18 @@ static void finish_song(Thread th) {
   ndspChnWaveBufClear(1);
   cpk_close(&audio.sound);
 }
+static RhythmTouch touch;
+static unsigned physical, physical_up, physical_down;
+static void judge_input(int t, unsigned game_down, unsigned game_up, unsigned game_held, bool simulated) {
+  bool hit_note = simulated || !touch.ready
+      ? judge(&g,t,game_down,game_up,game_held)
+      : rhythm_judge_batch(&g,t,&touch,physical,physical_down,physical_up);
+  if (hit_note && g.hit_se > 0 &&
+      hit.data_vaddr && hit.nsamples) {
+    ndspChnWaveBufClear(1);
+    ndspChnWaveBufAdd(1, &hit);
+  }
+}
 static unsigned buttons(int mode, unsigned *touch_down, unsigned *kdown_out) {
   const u32 map[] = {KEY_X,      KEY_A,     KEY_B,     KEY_Y, KEY_DUP,
                      KEY_DRIGHT, KEY_DDOWN, KEY_DLEFT, KEY_L, KEY_R};
@@ -426,14 +441,32 @@ static unsigned buttons(int mode, unsigned *touch_down, unsigned *kdown_out) {
     if (kd & map[i])
       kdown |= 1u << i;
   }
-  if ((mode == PLAY ? held : kd) & KEY_TOUCH) {
-    touchPosition p;
-    hidTouchRead(&p);
-    unsigned tk = ui_touch(mode, p.px, p.py);
-    if (mode == PLAY)
-      keys |= tk;
-    else
-      *touch_down = tk;
+  physical_up=physical & ~keys;
+  physical_down=kdown | (keys & ~physical);
+  physical=keys;
+  // libctru hidScanInput uses the newest entry only. Read intervening
+  // samples too so that a complete tap inside one render interval survives.
+  if (mode == PLAY && hidSharedMem && hidSharedMem[46] < 8) {
+    unsigned pulse=0;
+    unsigned wrap=hidSharedMem[42], last = hidSharedMem[46], samples[16];
+    for (unsigned i=0; i<16; i++) samples[i] = hidSharedMem[50+i];
+    // After a full lap an unchanged cursor still contains eight new samples.
+    if (last<8 && touch.ready && touch.wrap!=wrap && last>=touch.index)
+      touch.index=last, touch.full=true;
+    touch.wrap=wrap;
+    unsigned zone=rhythm_touch_read(&touch,samples,last,&pulse);
+    keys |= zone;
+    *touch_down |= pulse;
+  } else {
+    touch.ready=false;
+    touch.zone=0;
+    if ((mode==PLAY ? held : kd) & KEY_TOUCH) {
+      touchPosition p;
+      hidTouchRead(&p);
+      unsigned tk=ui_touch(mode,p.px,p.py);
+      if (mode==PLAY) keys |= tk;
+      else *touch_down=tk;
+    }
   }
   if (kdown_out)
     *kdown_out = kdown;
@@ -506,6 +539,7 @@ int main(void) {
   FILE *log = fopen("sdmc:/diva3ds/m10.log", "w");
   struct stat st;
   bool test = stat("sdmc:/diva3ds/m10_test", &st) == 0;
+  const char *video_path="sdmc:/diva3ds/video.cfg";
   bool loaded_save = save_load(&g.save, profile_path(g.profile));
   g.has_save = loaded_save;
   g.test_catalog = test;
@@ -540,6 +574,13 @@ int main(void) {
     fflush(log);
     fsync(fileno(log));
   }
+  video_load(&g,video_path);
+  if (gpu && !renderer_video(g.graphics)) {
+    g.graphics=VIDEO_PERFORMANCE;
+    renderer_video(g.graphics);
+  }
+  unsigned saved_graphics=g.graphics;
+  bool saved_fps=g.fps60;
   bool software_top = !gpu;
   if (software_top) {
     gfxSetScreenFormat(GFX_TOP, GSP_RGB565_OES);
@@ -582,13 +623,14 @@ int main(void) {
            ending_start_ms = 0;
   int track = 0;
   uint64_t fade_start = 0;
+  uint64_t teleport_start = 0;
   uint64_t load_time = 0, preview_idle_ms = osGetTime();
   unsigned prev = 0, frames = 0, renders = 0, menu = 0;
   int last_t = 0;
   bool preview_tried = false;
   u64 begin = 0, render_due = 0, ui_ticks = 0, scene_ticks = 0;
   unsigned samples = 0;
-  const u64 period = SYSCLOCK_ARM11 / 30;
+
   Thread th = NULL, preview_th = NULL;
   Movie *movie = NULL;
   int saved_sel = 0, saved_diff = 0;
@@ -596,15 +638,21 @@ int main(void) {
   unsigned load_idx = 0;
   uint64_t play_sec_ms = osGetTime(), shop_tick_ms = osGetTime();
   float home_yaw = 0.0f, home_zoom = 0.0f;
-  uint64_t home_cam_ms = osGetTime();
+  uint64_t home_cam_ms = osGetTime(), room_begin=0;
+  float room_pitch=0;
+  bool room_auto=true,room_fixed=false;
   uint64_t mod_debounce_ms = 0;
   int pending_mod_sel = 0;
   bool replay_boot = false;
+  u32 deferred_start = 0;
   static uint16_t overlay[400 * 240];
   static uint16_t bottom_image[320 * 240] __attribute__((aligned(32)));
   while (aptMainLoop()) {
     hidScanInput();
     u32 raw = hidKeysDown();
+    raw |= deferred_start;
+    deferred_start = 0;
+    bool judging = false;
     u32 raw_held = hidKeysHeld();
     if ((raw_held & (KEY_START | KEY_SELECT)) == (KEY_START | KEY_SELECT))
       break;
@@ -787,11 +835,10 @@ int main(void) {
     } else if (mode == BOOT) {
       uint64_t el = osGetTime() - boot_start;
       uint64_t dur = (boot_step == 0) ? 6000u : 3000u;
-      bool can_skip = (boot_step > 0);
-      if (start_hit && can_skip) {
+      if (start_hit) {
         ndspChnWaveBufClear(2);
         boot_step = 4;
-      } else if ((can_skip && (down & 2)) || el >= dur) {
+      } else if ((down & 6) || el >= dur) {
         if (boot_step == 1)
           ndspChnWaveBufClear(2);
         boot_step++;
@@ -838,7 +885,7 @@ int main(void) {
       int old = mode, ps = g.sel, pd = g.diff, pm = g.mod_sel, ph = g.home_sel,
           pr = g.rhythm_sel, pt = g.title_sel, pc = g.confirm_sel,
           pse = g.hit_se, off = g.save.audio_offset_ms, nf = g.save.no_fail,
-          lang = g.save.lang, po = g.option_sel, pni = g.note_index,
+          psp_notes = g.save.psp_notes, lang = g.save.lang, po = g.option_sel, pni = g.note_index,
           prp = g.room_play, old_as = g.save.autosave,
           old_ob = g.onboard_step, old_pk = g.popup_kind,
           old_pvvol = g.save.pv_bgm_vol, old_sysvol = g.save.sys_bgm_vol,
@@ -848,6 +895,7 @@ int main(void) {
           old_cs = g.char_sel, old_ml = g.mod_list_sel, old_rc = g.rec_sel,
           old_hl = g.help_list_sel, old_he = g.help_equipped,
           old_ed = g.edit_sel, old_ah = g.adhoc_sel;
+      int old_locked=g.locked_row;
       bool old_tm = g.title_menu, old_pmute = g.preview_muted;
       if (test) {
         menu++;
@@ -870,20 +918,41 @@ int main(void) {
         hidCircleRead(&cp);
         float dx = (cp.dx > 20 || cp.dx < -20) ? (float)cp.dx / 156.0f : 0.0f;
         float dy = (cp.dy > 20 || cp.dy < -20) ? (float)cp.dy / 156.0f : 0.0f;
-        home_yaw += dx * dt * 60.0f;
-        home_zoom -= dy * dt;
-        if (home_zoom < -1.0f)
-          home_zoom = -1.0f;
-        if (home_zoom > 1.0f)
-          home_zoom = 1.0f;
-        if (raw & KEY_SELECT) {
-          if (mode == ROOM_INSIDE) {
-            g.room_view_only = !g.room_view_only;
-            play_sfx(SFX_OK);
-          } else {
-            home_yaw = 0.0f;
-            home_zoom = 0.0f;
+        if (mode==ROOM_INSIDE) {
+          if (!room_begin) {
+            room_begin=now_ms;
+            room_auto=true;
+            room_fixed=false;
+            home_zoom=home_yaw=room_pitch=0.f;
           }
+          bool view=g.room_view_only && !g.popup_kind;
+          bool lock_combo=view && (raw_held&KEY_L) && (raw_held&KEY_DUP);
+          if (room_auto) {
+            float elapsed=(now_ms-room_begin)*.001f;
+            home_yaw=38.961f*sinf(elapsed*.26f);
+            home_zoom=.46f+.38f*cosf(elapsed*.33f);
+          }
+          if (lock_combo && (raw&(KEY_L|KEY_DUP))) {
+            room_fixed=!room_fixed;
+            room_auto=!room_fixed;
+          }
+          if (view && (raw&KEY_SELECT)) {
+            room_auto=true;
+            room_fixed=false;
+            home_zoom=home_yaw=room_pitch=0.f;
+          }
+          if (view && !room_fixed && !lock_combo) {
+            int zoom=!!(held&16)-!!(held&64);
+            if (dx || dy || zoom) room_auto=false;
+            home_yaw+=dx*dt*80.f;
+            room_pitch=fminf(5.f,fmaxf(-4.f,room_pitch+dy*dt*4.f));
+            home_zoom=fminf(1.f,fmaxf(-.9f,home_zoom+zoom*dt));
+          }
+          renderer_room_camera(room_pitch,room_auto,room_fixed);
+        } else {
+          home_yaw+=dx*dt*60.f;
+          home_zoom=fminf(1.f,fmaxf(-1.f,home_zoom-dy*dt));
+          if (raw&KEY_SELECT) home_yaw=home_zoom=0.f;
         }
       } else {
         home_cam_ms = osGetTime();
@@ -902,8 +971,40 @@ int main(void) {
         down=0;
         start_hit=false;
       }
-      mode = front_input(&g, mode, down, start_hit, false,
+      if (mode==ROOM_INSIDE) {
+        room_tick(&g,test);
+        static u64 ring_ms;
+        if (g.timer_ring && now_tick_ms>=ring_ms) {
+          play_sfx(SFX_POPUP);
+          ring_ms=now_tick_ms+1500;
+        }
+      }
+      if (teleport_start) {
+        if (osGetTime()-teleport_start >= TELEPORT_MS) {
+          teleport_start=0;
+          mode=PREPARE;
+        }
+      } else {
+        mode = front_input(&g, mode, down, start_hit, false,
                          cam_mode ? false : (raw & KEY_SELECT));
+        if (old==CONFIRM && mode==PREPARE && gpu && !g.edit_active && !g.from_tutorial) {
+          teleport_start=osGetTime();
+          mode=CONFIRM;
+        }
+      }
+      if (old==OPTIONS && (saved_graphics!=g.graphics || saved_fps!=g.fps60)) {
+        if (gpu && saved_graphics!=g.graphics && !renderer_video(g.graphics)) {
+          // Skip an unavailable mode in either direction (e.g. no_stereo).
+          unsigned step=(g.graphics+VIDEO_COUNT-saved_graphics)%VIDEO_COUNT;
+          unsigned alternative=(g.graphics+step)%VIDEO_COUNT;
+          g.graphics=renderer_video(alternative)?alternative:saved_graphics;
+        }
+        render_due=0;
+        if (!test && !video_store(&g,video_path))
+          perror("video.cfg");
+        saved_graphics=g.graphics;
+        saved_fps=g.fps60;
+      }
       if ((old == SHOP || old == MODULE || old == MODULE_LIST) &&
           mode != SHOP && mode != MODULE && mode != MODULE_LIST)
         art_free_thumb();
@@ -1049,11 +1150,11 @@ int main(void) {
         } else {
           play_sfx(SFX_MOVE);
         }
-      } else if (ps != g.sel || pm != g.mod_sel || ph != g.home_sel ||
+      } else if (old_locked!=g.locked_row || ps != g.sel || pm != g.mod_sel || ph != g.home_sel ||
                  pr != g.rhythm_sel || pt != g.title_sel ||
                  pc != g.confirm_sel || old_tm != g.title_menu ||
                  po != g.option_sel || pni != g.note_index ||
-                 prp != g.room_play || lang != g.save.lang ||
+                 prp != g.room_play || psp_notes != g.save.psp_notes || lang != g.save.lang ||
                  off != g.save.audio_offset_ms || nf != g.save.no_fail ||
                  old_as != g.save.autosave || old_ob != g.onboard_step ||
                  old_pmute != g.preview_muted || old_ss != g.shop_stage ||
@@ -1073,7 +1174,7 @@ int main(void) {
                   old_sevol != g.save.se_vol))
         apply_mix_volumes(&g.save, false);
       if (!test && old != ONBOARD && mode != ONBOARD && (off != g.save.audio_offset_ms || nf != g.save.no_fail ||
-                    lang != g.save.lang || old_as != g.save.autosave ||
+                    psp_notes != g.save.psp_notes || lang != g.save.lang || old_as != g.save.autosave ||
                     old_pvvol != g.save.pv_bgm_vol ||
                     old_sysvol != g.save.sys_bgm_vol ||
                     old_sevol != g.save.se_vol ||
@@ -1101,14 +1202,16 @@ int main(void) {
       }
       if (mode == NOTES)
         dsc_state_at(&g.chart, g.edit_cursor_us, &g.pv_state);
-      int want = (mode == HELP_SELECT && g.return_from_module == RESULT) ? 0
+      if (mode == ROOM_INSIDE && g.room_play && g.room_track >= 0 && g.room_track < g.songs && track == 10000 + g.pv[g.room_track] &&
+          preview_th && (done || error))
+        room_finished(&g,error);
+      int want = mode==ROOM_INSIDE && g.room_asleep ? 0 :
+                 (mode == HELP_SELECT && g.return_from_module == RESULT) ? 0
                  : (mode == NOTES && g.edit_playing && valid_pv)
                      ? (10000 + g.pv[g.sel])
                  : mode == ROOM_INSIDE
-                     ? ((g.room_sub == 3 && g.room_play &&
-                         g.room_juke_sel >= 0 && g.room_juke_sel < g.songs)
-                            ? g.pv[g.room_juke_sel]
-                            : -5)
+                     ? (g.room_play && g.room_track >= 0 && g.room_track < g.songs
+                            ? 10000 + g.pv[g.room_track] : -5)
                  : mode == ONBOARD && g.lesson ? 97
                  : mode == ONBOARD || mode == PV_START || !front_mode(mode) ? 0
                  : mode == TITLE || mode == DATA_INFO    ? -1
@@ -1118,7 +1221,7 @@ int main(void) {
                  : mode == EDIT || mode == EDIT_SELECT || mode == NOTES ? -7
                  : (valid_pv && (mode == MENU || mode == MENU_DIFF ||
                                  mode == CONFIRM || mode == HELP_SELECT))
-                     ? (g.preview_muted ? 0 : g.pv[g.sel])
+                     ? ((g.preview_muted || (mode==MENU && g.locked_row)) ? 0 : g.pv[g.sel])
                      : -2;
       // Ramp the old channel down across menu frames before clearing the queue.
       uint64_t now_preview = osGetTime();
@@ -1147,9 +1250,10 @@ int main(void) {
         if (dsp)
           apply_mix_volumes(&g.save, want > 0);
         preview_th = (want >= 10000)
-                         ? start_edit_stream(want - 10000, g.edit_cursor_us)
+                         ? start_edit_stream(want - 10000, mode == ROOM_INSIDE ? 0 : g.edit_cursor_us)
                          : start_preview(want);
         preview_tried = true;
+        if (!preview_th && mode == ROOM_INSIDE) g.room_play = false;
         if (test && log) {
           fprintf(log, "menu=%d bgm=%d active=%d\n", mode, want,
                   preview_th != NULL);
@@ -1260,11 +1364,8 @@ int main(void) {
               game_held = game_down = k;
           }
         }
-        if (judge(&g, t, game_down, game_up, game_held) && g.hit_se > 0 &&
-            hit.data_vaddr && hit.nsamples) {
-          ndspChnWaveBufClear(1);
-          ndspChnWaveBufAdd(1, &hit);
-        }
+        judging = true;
+        judge_input(t, game_down, game_up, game_held, test && autoplay);
         frames++;
         bool failed_now = (!g.save.no_fail && g.life == 0);
         if (log && (done || error || failed_now)) {
@@ -1488,6 +1589,10 @@ int main(void) {
       title_animation = 0;
     else if (!title_animation)
       title_animation = osGetTime();
+    if (mode!=ROOM_INSIDE && room_begin) {
+      room_begin=0;
+      home_yaw=home_zoom=0.f;
+    }
     bool front = front_mode(mode);
     static const int tv_pv[5] = {-2, -4, -3, -6, -5};
     int cur_tv = tv_pv[title_variant % 5u];
@@ -1518,6 +1623,18 @@ int main(void) {
                        : (mode == NOTES && g.sel >= 0 && g.sel < g.songs)
                            ? g.pv[g.sel]
                            : -1;
+    static int failed_room_scene;
+    if (mode == ROOM_INSIDE) {
+      unsigned ch = g.room_sel % SHOP_ROOMS;
+      unsigned local = g.save.char_mod[ch];
+      if (local >= shop_char_cnt[ch]) local = 0;
+      desired_mod = 1 + shop_char_start[ch] + local;
+      int room_id = ROOM_SCENE_BASE - g.save.room_theme[ch];
+      if (is_room_scene(room_id) && room_id != failed_room_scene)
+        target_scene = room_id;
+    } else {
+      failed_room_scene = 0;
+    }
     const char *scene_mod =
         use_title_scene
             ? NULL
@@ -1528,7 +1645,9 @@ int main(void) {
     if (front && gpu && mode != ONBOARD && !keep_result_scene &&
         desired_mod >= 0 &&
         !renderer_set_pv(root, target_scene, scene_mod, log)) {
-      if (g.intro_ms && renderer_set_pv(root, -1, scene_mod, log)) {
+      if (is_room_scene(target_scene) && renderer_set_pv(root, -1, scene_mod, log)) {
+        failed_room_scene = target_scene;
+      } else if (g.intro_ms && renderer_set_pv(root, -1, scene_mod, log)) {
         g.intro_ms=0;
       } else {
         software_fallback();
@@ -1569,6 +1688,11 @@ int main(void) {
       }
       unsigned t_win_ov =
           750u + (g.result_phase1_ms ? g.result_phase1_ms : 3000u) + 2000u;
+      if (teleport_start) {
+        unsigned ms=osGetTime()-teleport_start;
+        fa=ms<=1333 ? 0 : ms>=TELEPORT_MS ? 255 : (int)(ms-1333)*255/(TELEPORT_MS-1333);
+        fw=true;
+      }
       renderer_set_fade(fa, fw);
       renderer_set_result_rank(g.result_rank);
       renderer_set_home_cam(
@@ -1585,7 +1709,7 @@ int main(void) {
       renderer_set_pose(use_title_scene  ? 1
                         : mode == RESULT ? (g.failed ? 3 : 2)
                                          : 0);
-      bool dim_bg = (mode == CONFIRM || mode == OPTIONS || mode == DETAILS ||
+      bool dim_bg = ((mode == CONFIRM && !teleport_start) || mode == OPTIONS || mode == DETAILS ||
                      (mode == NOTES && g.popup_kind != POPUP_NONE) ||
                      mode == DATA_INFO || mode == LINK_MENU || mode == EXTRA);
       renderer_set_overlay_mode(dim_bg ? 1
@@ -1593,31 +1717,43 @@ int main(void) {
                                     ? 2
                                     : 0);
     }
-    // The previous render may already have consumed a blank. Only wait
-    // when another blank is closer to the 30 Hz deadline than this one.
+    const u64 period = SYSCLOCK_ARM11 / (g.fps60?60:30);
+    // Latch input and timer invalidations before skipping a render slot.
+    static bool pending_ui, pending_bottom;
+    pending_ui |= teleport_start || down || up || raw || ui_timer_expired;
+    pending_bottom |= shop_timer_expired;
     if (mode == PLAY || mode == DEMO || front || mode == RESULT) {
-      u64 now = svcGetSystemTick();
-      if (render_due && now + period / 4 < render_due) {
-        gspWaitForVBlank();
+      u64 now=svcGetSystemTick();
+      if (render_due && now+period/4<render_due) {
+        if (mode==PLAY && !g.watch_mode) {
+          // Judge between frames. Keep NDSP as the only source of song time.
+          svcSleepThread(4000000);
+        } else gspWaitForVBlank();
         continue;
       }
-      if (!render_due || now > render_due + period / 2)
-        render_due = now;
-    } else
-      render_due = 0;
+      if (!render_due || now>render_due+period/2) render_due=now;
+    } else render_due=0;
     u64 draw_start = test && mode == PLAY ? svcGetSystemTick() : 0;
     if (mode == PLAY)
       renders++;
     static int shown = -1;
+    if (mode==ROOM_INSIDE && preview_th && track>=10000)
+      paused = g.room_paused && g.room_play;
     static unsigned last_anim_bucket = 0;
     static unsigned bot_refresh = 0;
     static bool top_dirty = false;
     bool anim_marquee = (mode == HOME || mode == MODULE || mode == MODULE_LIST ||
-                         mode == MENU || mode == MENU_DIFF ||
+                         (mode == MENU && !g.locked_row) || mode == MENU_DIFF ||
                          (mode == NOTES && g.edit_playing));
     unsigned cur_bucket = (mode == TITLE || mode == DEMO)
                               ? (unsigned)(osGetTime() / 450u)
                               : (unsigned)(osGetTime() / 33u);
+    static u64 room_last_tick;
+    if (mode==ROOM_INSIDE && osGetTime()/1000 != room_last_tick) {
+      room_last_tick=osGetTime()/1000;
+      top_dirty=true;
+      bot_refresh=2;
+    }
     bool anim_tick =
         ((anim_marquee || mode == TITLE || mode == DEMO || mode == PV_START) &&
          cur_bucket != last_anim_bucket);
@@ -1626,26 +1762,33 @@ int main(void) {
     bool result_anim = (mode == RESULT && !g.result_skip &&
                         g.result_ms >= (g.result_phase1_ms ? g.result_phase1_ms : 3000u) + 750u &&
                         g.result_ms <= (g.result_phase1_ms ? g.result_phase1_ms : 3000u) + 4600u);
+    bool controls_only=false;
     if (shown != mode) {
       top_dirty = true;
       bot_refresh = 2;
-    } else if (!front || !use_gpu || down || up || raw || result_anim ||
-               ui_timer_expired) {
+    } else if ((!front && mode!=PAUSED) || !use_gpu || pending_ui || result_anim) {
       top_dirty = true;
-      if ((mode != PLAY && mode != DEMO) || shop_timer_expired)
+      if ((mode != PLAY && mode != DEMO) || pending_bottom)
         bot_refresh = 2;
     } else if (anim_tick) {
+      controls_only = !top_dirty && !bot_refresh && use_gpu && !g.intro_ms &&
+        !g.popup_kind && !g.locked_row && (mode==HOME || mode==MENU || mode==MENU_DIFF);
       top_dirty = true;
     }
+    pending_ui=pending_bottom=false;
     shown = mode;
     bool dirty = top_dirty;
-    if (dirty || bot_refresh > 0) {
+    if (controls_only) {
+      art_refresh_controls(overlay,&g,mode,(unsigned)t);
+      top_dirty=false;
+    } else if (dirty || bot_refresh > 0) {
       uint16_t *top_fb =
           gpu ? overlay
               : (uint16_t *)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
       uint16_t *bot_fb =
           (uint16_t *)gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, NULL, NULL);
-      draw(&g, mode, t, top_fb, bottom_image, held);
+      draw(&g, teleport_start ? MENU : mode, t, top_fb, bottom_image, held);
+      if (teleport_start) ui_teleport(top_fb,osGetTime()-teleport_start);
       if (mode == BOOT)
         art_boot(top_fb, root, boot_step, boot_alpha);
       int bx0 = 0, bx1 = 0;
@@ -1663,6 +1806,22 @@ int main(void) {
       top_dirty = false;
     }
     u64 draw_end = draw_start ? svcGetSystemTick() : 0;
+    // Catch taps during HUD composition before submitting the scene.
+    if (judging && mode == PLAY && use_gpu && !done && !error) {
+      hidScanInput(); /* mid-frame */
+      unsigned pulse, edges;
+      unsigned current = buttons(PLAY, &pulse, &edges);
+      unsigned pressed = (current & ~prev) | pulse | edges;
+      unsigned released = prev & ~current;
+      prev = current;
+      deferred_start = hidKeysDown() & KEY_START;
+      if (pressed & UI_KEY_START)
+        deferred_start = KEY_START;
+      if (!deferred_start && !(test && autoplay) && (((pressed | released) & 0x3ffu) || (touch.ready && (touch.count || physical_up || physical_down)))) {
+        int at = game_effective_time(&g, (int)song_time_us(played) + g.chart.start * 10);
+        judge_input(at, pressed & 0x3ffu, released & 0x3ffu, current & 0x3ffu, false);
+      }
+    }
     bool rendered = true;
     if (use_gpu && (mode != PAUSED || dirty)) {
       rendered = renderer_draw(
@@ -1670,12 +1829,14 @@ int main(void) {
           : mode == TITLE    ? (osGetTime() - title_animation) * .001f
           : mode == RESULT ? (g.result_ms > 750 ? g.result_ms - 750 : 0) * .001f
           : mode == NOTES  ? g.edit_cursor_us * .000001f
+          : mode==ROOM_INSIDE ? (room_begin ? (osGetTime()-room_begin)*.001f : 0.f)
           : front          ? (osGetTime() % 600000) * .001f
                            : t * .000001f,
           (mode == NOTES || (!front && mode != RESULT)) ? &g.pv_state : NULL,
-          overlay, dirty);
+          overlay, controls_only ? HUD_CONTROLS : dirty ? HUD_FULL : HUD_CLEAN);
       if (!rendered) {
         top_dirty = dirty;
+        svcSleepThread(1000000);
       } else {
         if (bot_refresh > 0) {
           gfxScreenSwapBuffers(GFX_BOTTOM, false);
@@ -1691,6 +1852,7 @@ int main(void) {
       }
     } else if (gpu) {
       renderer_draw_2d(overlay, dirty);
+      if (render_due) render_due+=period;
       if (bot_refresh > 0) {
         gfxScreenSwapBuffers(GFX_BOTTOM, false);
         bot_refresh--;
@@ -1698,8 +1860,10 @@ int main(void) {
     } else {
       gfxSwapBuffers();
       gspWaitForVBlank();
+      if (render_due) render_due+=period;
       bot_refresh = 0;
     }
+    if (mode==PAUSED && use_gpu) gspWaitForVBlank();
     if (draw_start && log) {
       ui_ticks += draw_end - draw_start;
       scene_ticks += svcGetSystemTick() - draw_end;

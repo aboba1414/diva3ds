@@ -59,3 +59,15 @@ jobs:
         run: |
           make build/diva3ds build/test_cpk build/test_adx build/test_game \
                build/test_save build/test_motion build/test_tex build/test_igb
+
+  installer:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python tests/test_installer.py

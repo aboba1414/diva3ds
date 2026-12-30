@@ -16,10 +16,14 @@ typedef struct {
   int pv[64], songs, sel, diff, module_count, mod_sel, pause_sel;
   int rhythm_sel, result_sel, home_sel, confirm_sel, title_sel, hit_se,
       option_sel;
+  unsigned graphics;
+  bool fps60;
   bool test_catalog;
   bool title_menu, room_play, help_open, from_tutorial;
   int saved_module, note_index, return_from_module;
   int profile, cursor, picker, lesson;
+  int locked_row; // One-based Free Play cursor, zero when sel is highlighted.
+  bool slot_confirm;
   unsigned practice_keys, practice_ms, intro_ms, slot_dp[3], slot_sec[3];
   bool occupied[3], valid_slot[3], practice_hold;
   int onboard_step, onboard_action, onboard_msg;
@@ -31,9 +35,13 @@ typedef struct {
   int shop_stage, shop_cat, shop_tab, shop_sel, shop_sub;
   unsigned shop_msg_ms;
   int shop_sfx; /* 1=buy, 2=no_buy, 3=err */
-  int room_sel, room_menu_sel, room_sub, room_juke_sel, room_theme_sel;
+  int room_sel, room_menu_sel, room_sub, room_juke_sel, room_track, room_theme_sel;
   int room_item_cat, room_item_sel, visual_sel;
-  bool room_view_only;
+  int timer_value, timer_field;
+  bool room_asleep, timer_ring, timer_save;
+  int64_t room_now, room_sleep_at, room_alarm_at, room_wake_at;
+  bool room_view_only, room_paused, room_repeat, room_queue;
+  int music_menu, transport, queue_pos, queue_count, queue[37];
   int char_sel, mod_list_sel;
   int rec_sel, rec_sub;
   int edit_sel, adhoc_sel, data_step;
@@ -82,8 +90,13 @@ enum {
   POPUP_ROOM_GIFT_OK = 19,
   POPUP_DATA_DONE = 20,
   POPUP_SAVE_CONFIRM = 21,
-  POPUP_EDIT_SAVE_EXIT = 22
+  POPUP_EDIT_SAVE_EXIT = 22, POPUP_MUSIC_ENTER, POPUP_MUSIC_DELETE
 };
+enum { MUSIC_PLAYER=3, MUSIC_MENU=6, MUSIC_LIST, MUSIC_EDIT, TIMER_SETUP, WAKE_LIST };
+void room_clock(Game *g, int64_t now, int minute, int second);
+void room_tick(Game *g, bool testing);
+int room_songs(const Game *g, int out[37]);
+void room_finished(Game *g, bool failed);
 extern const char *levels[4], *grades[5], *ranks[6];
 bool catalog(Game *g, const char *root);
 void game_reset_play_state(Game *g);
@@ -105,6 +118,7 @@ void game_unlock_after_song(Game *g);
 void game_apply_module_id(Game *g, int mod_id);
 unsigned module_char_id(const char *mod);
 unsigned touch_key(int x, int y);
+int career_rows(const Game *g, int out[36]);
 int career_list(const Game *g, int out[36]);
 int career_step(const Game *g, int delta);
 void select_song(Game *g, unsigned down);
@@ -112,3 +126,8 @@ void select_song(Game *g, unsigned down);
 enum ResultAction { RESULT_WAIT, RESULT_MOVE, RESULT_RETRY, RESULT_BACK };
 void result_begin(Game *g, bool lost);
 enum ResultAction result_action(Game *g, unsigned down);
+
+enum { VIDEO_STEREO, VIDEO_PERFORMANCE, VIDEO_QUALITY, VIDEO_COUNT };
+enum { OPT_GRAPHICS=11, OPT_FPS, OPTION_COUNT };
+void video_load(Game *g, const char *path);
+bool video_store(const Game *g, const char *path);

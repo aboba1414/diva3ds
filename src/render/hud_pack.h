@@ -3,9 +3,9 @@
 #include <string.h>
 // Framebuffer columns are contiguous. Skip conversion for transparent 8x8
 // tiles.
-static inline void hud_pack(uint32_t *out, const uint16_t *src,
+static inline void hud_pack_from(unsigned start, uint32_t *out, const uint16_t *src,
                             const uint8_t *ui, const uint8_t *fx) {
-  for (unsigned ty = 0; ty < 240; ty += 8)
+  for (unsigned ty = start; ty < 240; ty += 8)
     for (unsigned tx = 0; tx < 400; tx += 8) {
       uint32_t *tile = out + tex_offset(512, tx, ty);
       unsigned base = 240 * tx + 232 - ty;
@@ -62,4 +62,8 @@ static inline void hud_pack(uint32_t *out, const uint16_t *src,
                                             ((p & 31u) << 11) | a;
         }
     }
+}
+
+static inline void hud_pack(uint32_t *out,const uint16_t *src,const uint8_t *ui,const uint8_t *fx) {
+  hud_pack_from(0,out,src,ui,fx);
 }

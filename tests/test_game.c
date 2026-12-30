@@ -1,3 +1,7 @@
+#define _POSIX_C_SOURCE 200809L
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/stat.h>
 #include "audio/audio_engine.h"
 #include "game/game.h"
 #include "render/art.h"
@@ -7,6 +11,26 @@
 static Game g;
 static Audio a;
 static void boundaries(void) {
+  static uint16_t top[400*240];
+  assert(ui_touch(BOOT,82,120)==2 && ui_touch(BOOT,238,120)==4);
+  assert(!ui_touch(BOOT,82,220) && !ui_touch(BOOT,160,120));
+  ui_teleport(top,1300);
+  assert(top[200*240+120]==0xffff && !top[200*240] && !top[200*240+239]);
+  RhythmTouch touch={0};
+  unsigned r[16]={0}, pulse=0;
+  assert(!rhythm_touch_read(&touch,r,6,&pulse));
+  r[14]=248u | (120u<<16); r[15]=1;
+  assert(!rhythm_touch_read(&touch,r,0,&pulse) && pulse==2);
+  pulse=0;
+  assert(!rhythm_touch_read(&touch,r,0,&pulse) && !pulse);
+  r[2]=r[6]=r[14]; r[3]=r[7]=1;
+  assert(rhythm_touch_read(&touch,r,1,&pulse)==2 && pulse==2);
+  pulse=0;
+  assert(rhythm_touch_read(&touch,r,3,&pulse)==2 && pulse==2);
+  r[8]=160u | (119u<<16); r[9]=1; pulse=0;
+  assert(rhythm_touch_read(&touch,r,4,&pulse)==2 && !pulse);
+  r[10]=160u | (60u<<16); r[11]=1;
+  assert(rhythm_touch_read(&touch,r,5,&pulse)==1 && pulse==1);
   assert(touch_key(160, 10) == 1 && touch_key(319, 120) == 2 &&
          touch_key(160, 235) == 4 && touch_key(0, 120) == 8);
   const int dt[] = {30000, 30001, 70000, 70001, 100000, 100001, 130000, 130001};
@@ -30,6 +54,23 @@ static void boundaries(void) {
   g.next = 0;
   judge(&g, 900000, 0, 0, 0);
   assert(g.next == 2);
+  // Two taps and two releases inside a single HID poll, including a W.
+  touch=(RhythmTouch){0};
+  memset(r,0,sizeof r);
+  pulse=0;
+  rhythm_touch_read(&touch,r,0,&pulse);
+  r[2]=r[6]=248u|(120u<<16);
+  r[3]=r[7]=1;
+  assert(!rhythm_touch_read(&touch,r,4,&pulse) && touch.count==4);
+  g.next=0;
+  g.chart.notes[0]=(Note){.hit=200000,.kind=1};
+  g.chart.notes[1]=(Note){.hit=260000,.kind=5};
+  assert(rhythm_judge_batch(&g,230000,&touch,0,0,0) && g.next==2);
+  rhythm_touch_read(&touch,r,4,&pulse);
+  assert(!touch.count);
+  g.next=1;
+  assert(!rhythm_judge_batch(&g,260000,&touch,2,2,0));
+  assert(rhythm_judge_batch(&g,260000,&touch,34,32,0));
   int32_t bad[] = {1, 0, 25, 6, 0, 1};
   assert(!dsc_parse(&g.chart, bad, 6));
   bad[3] = 48;
@@ -38,7 +79,63 @@ static void boundaries(void) {
   bad[4] = -1;
   assert(!dsc_parse(&g.chart, bad, 6));
 }
+static void slot_tests(void) {
+  char tmp[]="/tmp/diva-slot-XXXXXX",cwd[4096];
+  assert(getcwd(cwd,sizeof cwd) && mkdtemp(tmp));
+  assert(chdir(tmp)==0 && mkdir("build",0700)==0);
+  static Game f;
+  save_init(&f.save);
+  video_load(&f,"video.cfg");
+  assert(f.graphics==VIDEO_STEREO && !f.fps60);
+  f.option_sel=10;
+  for (unsigned i=0;i<VIDEO_COUNT;i++) {
+    assert(front_input(&f,OPTIONS,64,0,0,0)==OPTIONS && f.option_sel==OPT_GRAPHICS);
+    front_input(&f,OPTIONS,32,0,0,0);
+    assert(f.graphics==(i+1)%VIDEO_COUNT);
+    front_input(&f,OPTIONS,64,0,0,0);
+    assert(f.option_sel==OPT_FPS);
+    for(int j=0;j<2;j++) {
+      front_input(&f,OPTIONS,2,0,0,0);
+      assert(f.fps60==!j && video_store(&f,"video.cfg"));
+      f.graphics=99;
+      video_load(&f,"video.cfg");
+      assert(f.graphics==(i+1)%VIDEO_COUNT && f.fps60==!j);
+    }
+    f.option_sel=10;
+  }
+  unlink("video.cfg");
+  f.option_sel=0;
+  f.save.total_dp=333;
+  assert(save_store(&f.save,profile_path(2)));
+  f.save.total_dp=222;
+  assert(save_store(&f.save,profile_path(1)));
+  profile_scan(&f);
+  f.cursor=1;
+  f.picker=1;
+  assert(front_input(&f,ONBOARD,2,0,0,0)==ONBOARD && f.slot_confirm);
+  assert(front_input(&f,ONBOARD,4,0,0,0)==ONBOARD && !f.slot_confirm);
+  profile_scan(&f);
+  assert(f.slot_dp[1]==222);
+  front_input(&f,ONBOARD,2,0,0,0);
+  front_input(&f,ONBOARD,2,0,0,0);
+  profile_scan(&f);
+  assert(f.valid_slot[1] && !f.slot_dp[1] && !f.picker);
+  f.picker=2;
+  assert(save_store(&f.save,"build/save2.bin.bak"));
+  assert(save_store(&f.save,"build/save2.bin.old"));
+  assert(save_store(&f.save,"build/save2.bin.tmp"));
+  front_input(&f,ONBOARD,1,0,0,0);
+  front_input(&f,ONBOARD,4,0,0,0);
+  assert(f.occupied[1] && !f.slot_confirm);
+  front_input(&f,ONBOARD,1,0,0,0);
+  assert(f.slot_confirm);
+  front_input(&f,ONBOARD,2,0,0,0);
+  assert(!f.occupied[1] && !f.valid_slot[1] && f.slot_dp[2]==333);
+  assert(save_delete_slot(profile_path(2)) && rmdir("build")==0);
+  assert(chdir(cwd)==0 && rmdir(tmp)==0);
+}
 int main(int argc, char **argv) {
+  slot_tests();
   assert(argc == 2 && catalog(&g, argv[1]) && g.songs == 37);
   g.cursor=1;
   g.save.lang=1;
@@ -68,6 +165,22 @@ int main(int argc, char **argv) {
   assert(front_input(&g,ONBOARD,2,0,0,0)==CONFIRM && g.pv[g.sel]==97);
   g.from_tutorial=false;
   g.profile=0;
+  int rows[36];
+  assert(career_rows(&g,rows)==36);
+  for(int i=0;i<36;i++) assert((rows[i]>=0)==(i<4));
+  g.sel=rows[3];
+  for(int i=4;i<36;i++){
+    assert(front_input(&g,MENU,64,0,0,0)==MENU && g.locked_row==i+1);
+    assert(g.sel==rows[3]);
+    assert(front_input(&g,MENU,2,0,0,0)==MENU);
+    assert(front_input(&g,MENU,1,0,0,0)==MENU && !g.watch_mode);
+    assert(front_input(&g,MENU,8,0,0,0)==MENU && !g.preview_muted);
+  }
+  assert(front_input(&g,MENU,64,0,0,0)==MENU && g.locked_row==36);
+  for(int i=0;i<32;i++) assert(front_input(&g,MENU,16,0,0,0)==MENU);
+  assert(!g.locked_row && g.sel==rows[3]);
+  assert(front_input(&g,MENU,64,0,0,0)==MENU && g.locked_row==5);
+  assert(front_input(&g,MENU,4,0,0,0)==RHYTHM && !g.locked_row);
   int list[36];
   assert(career_list(&g, list) == 4);
   assert(g.pv[list[0]] == 94 && g.pv[list[1]] == 84 && g.pv[list[2]] == 86 &&
@@ -105,11 +218,13 @@ int main(int argc, char **argv) {
   assert(front_input(&g, HOME, 2, 0, 0, 0) == HOME && g.manual_save == 2);
   g.manual_save = 0;
   g.test_catalog = true;
+  assert(ui_touch(HOME, 55, 155)==16 && ui_touch(HOME, 55, 205)==64);
+  assert(ui_touch(HOME, 180, 205)==0);
   static const int dest[] = {RHYTHM,  MODULE, ROOM,      SHOP,
                              RECORDS, EDIT,   LINK_MENU, OPTIONS};
   for (int i = 0; i < 8; i++) {
     g.home_sel = i;
-    assert(front_input(&g, HOME, ui_touch(HOME, 45, 220), 0, 0, 0) == dest[i]);
+    assert(front_input(&g, HOME, ui_touch(HOME, 255, 155), 0, 0, 0) == dest[i]);
     assert(front_input(&g, dest[i], ui_touch(dest[i], 200, 220), 0, 0, 0) ==
            HOME);
   }

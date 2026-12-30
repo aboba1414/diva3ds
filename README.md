@@ -6,6 +6,34 @@ A native C11 engine that runs the PSP game **Hatsune Miku: Project DIVA extend (
 
 > **This repository contains no game files.** Running the engine requires your own legally acquired copy of Project DIVA extend (PSP disc image or extracted archives) and the DSP firmware `dspfirm.cdc`. Game images and translations are not distributed here.
 
+## [Download v1.1](https://github.com/aboba1414/diva3ds/releases/tag/v1.1) · Manual installation / Установка вручную
+
+**Русский** · Скачайте [diva3ds-v1.1.zip](https://github.com/aboba1414/diva3ds/releases/download/v1.1/diva3ds-v1.1.zip) из Assets и распакуйте на компьютере. В архиве Source code нет готовых сборок. Перед обновлением закройте игру и сохраните копию папки `SD:/diva3ds/` на компьютере.
+
+1. Выберите способ запуска. Для HOME Menu скопируйте `cias/diva3ds.cia` в `SD:/cias/` и установите через FBI. Для Homebrew Launcher перенесите каталог `3ds/diva3ds/` на карту по тому же пути. На Old запускайте `diva3ds_o3ds.3dsx`, на New — `diva3ds.3dsx`.
+2. Откройте свой ISO игры NPJH-50465 в 7-Zip. Из `PSP_GAME/USRDIR/media/afs/` извлеките пять файлов из списка ниже. При обновлении рабочей версии оставьте установленные CPK.
+3. Для японской версии положите файлы в `SD:/miku3ds/data/psp_game/usrdir/media/afs/`. Для английской примените перевод к копии образа на ПК, затем извлеките пять CPK из переведённого ISO в `SD:/diva3ds/english/`. Английский комплект работает самостоятельно и имеет приоритет. Не смешивайте комплекты. Имена файлов пишите в нижнем регистре. ISO, патч и вложенная папка `afs` в этих каталогах не нужны.
+4. Если отсутствует `SD:/3ds/dspfirm.cdc`, откройте Rosalina на консоли сочетанием **L + вниз + SELECT** и выберите **Miscellaneous options → Dump DSP firmware**. После работы с картой на ПК используйте безопасное извлечение.
+5. Запустите игру. В **Options → Graphics** доступны Performance (400×240), Quality (сглаживание с 800×480 до 400×240) и Stereo (ползунок глубины). В **Frame Limit** выберите 30 или 60 FPS. На Old 3DS начните с Performance и 30 FPS. Настройки хранятся в `SD:/diva3ds/video.cfg` и действуют для всех слотов.
+
+```text
+diva2exdata.cpk
+diva2exscript.cpk
+diva2exsound.cpk
+diva2exstarting.cpk
+diva2exumddata.cpk
+```
+
+**English** · Download `diva3ds-v1.1.zip` from the release assets and extract it on your computer. Close the game and back up the SD card’s `diva3ds/` directory before updating.
+
+1. For HOME Menu, copy `cias/diva3ds.cia` to `SD:/cias/` and install it with FBI. For Homebrew Launcher, copy `3ds/diva3ds/` to the same path on the card. Run `diva3ds_o3ds.3dsx` on Old models or `diva3ds.3dsx` on New models.
+2. Open your NPJH-50465 ISO in 7-Zip. Extract the five files listed above from `PSP_GAME/USRDIR/media/afs/`. Keep the existing archives when updating a working installation.
+3. For Japanese, copy the five files directly to `SD:/miku3ds/data/psp_game/usrdir/media/afs/`. For English, patch a copy of your ISO on the computer, then extract the five translated CPK files to `SD:/diva3ds/english/`. The English set takes priority and works on its own. Use lowercase filenames. Keep the ISO and patch on the computer.
+4. If `SD:/3ds/dspfirm.cdc` is missing, open Rosalina with **L + Down + SELECT** and choose **Miscellaneous options → Dump DSP firmware**. Safely eject the card after copying files.
+5. Launch the game. Select Performance, Quality or Stereo in **Options → Graphics** and set **Frame Limit** to 30 or 60 FPS. Start with Performance and 30 FPS on Old 3DS.
+
+The public build uses a generated badge. The animated character banner requires a local build with your own files. В публичной сборке используется нейтральная иконка. Баннер с персонажем доступен при локальной сборке из своих файлов.
+
 | | |
 |---|---|
 | ![Title screen](docs/screenshots/title.png) | ![Home menu](docs/screenshots/home.png) |
@@ -132,7 +160,7 @@ Without `dspfirm.cdc` there will be no sound.
 
 - Do **not** copy `<SD>:/diva3ds/m10_test` — that file enables the automated test instead of normal play.
 - The diagnostic log is written to `<SD>:/diva3ds/m10.log`.
-- `NEW GAME` takes an empty save slot. To free a slot, close the game and move its `saveN.bin` together with `.bak`, `.old` and `.tmp` to a backup folder.
+- In LOAD you can delete a profile. In NEW GAME you can overwrite a selected slot. Back up your saves first.
 - Stereoscopic 3D in 3D scenes is controlled by the 3D slider; the zero position renders a single pass. An empty `<SD>:/diva3ds/no_stereo` file disables the allocation for the second eye.
 
 A short SD quick-start sheet is available in [`README_3DS.txt`](README_3DS.txt).
@@ -161,7 +189,11 @@ Put them in a folder and pass it to the installer with `--extras <folder>` (`-Ex
 
 Button hints are always shown on the bottom screen.
 
+The installer stages the update on the SD and checks the CPK tables before replacing files. Keep enough free space for the entire new set. Use `--skip-cpk` for a binary-only update. A disconnected card or a power failure can still damage data.
+
 ## Building from source
+
+`make public` creates both 3DSX files and a CIA with generated artwork under `build/public/`. It requires the 3DS toolchain, makerom, bannertool and Pillow. Use `make cia` for the personal animated banner.
 
 ### Dependencies
 
@@ -196,7 +228,7 @@ make cia
 - `make 3ds` / `make 3ds-o3ds` generate the app icon (`build/icon.png`) from your local game files (`$(AFS)`); if `$(AFS)` is unavailable, a generic fallback icon is drawn. The 3D HOME Menu banner (`build/actor.*`) is built only by `make cia` from `$(AFS)`; no game assets are stored in the repository.
 - For `make cia`, put `makerom` and `bannertool` in `PATH`, and place `pycgfx/` (with `main.py`) in the repository root or pass `PYCGFX=/path/main.py`; the banner Python is `BANNER_PYTHON` (default `$(PYTHON)`) and needs `numpy`/`Pillow`.
 - `build/labels.h` is generated automatically from `tools/menu_labels.py`.
-- `make cia` writes `diva3ds.cia` to the repository root; the installers look for it in `cias/`, in the root and in the parent folder.
+- `make cia` writes `diva3ds.cia` to the repository root; the installers look for it in `cias/`, in the project root.
 - On Windows, run `make` from MSYS2 or WSL (the Makefile recipes use POSIX shell commands).
 
 ## Legal
@@ -222,6 +254,8 @@ Contributions are welcome! Commit message conventions (Conventional Commits), pu
 ---
 
 ## Русский
+
+Для скриптов нужен Python 3.9 или новее. Оставьте на карте место под новый комплект целиком. Установщик проверяет таблицы CPK перед заменой файлов. Для обновления без копирования CPK используйте `--skip-cpk` или `-SkipCpk`. Не извлекайте карту во время записи.
 
 **diva3ds** — нативный движок на C11, который запускает PSP-игру **Hatsune Miku: Project DIVA extend (NPJH-50465)** на **Nintendo 3DS / 2DS** (Old и New). Без эмуляции PSP, GE и MIPS: движок сам читает оригинальные архивы игры (CPK/DSC/IGB/ADX/AIX) и рендерит всё через `citro3d`/PICA200.
 
@@ -326,7 +360,7 @@ install.bat
 
 - **Не** копируйте файл `<SD>:/diva3ds/m10_test` — он включает автотест вместо обычной игры.
 - Лог диагностики пишется в `<SD>:/diva3ds/m10.log`.
-- Новый профиль в `NEW GAME` занимает пустой слот. Чтобы освободить слот, при закрытой игре перенесите `saveN.bin` вместе с `.bak`, `.old` и `.tmp` в резервную папку.
+- В LOAD можно удалить сохранение, в NEW GAME — перезаписать выбранный слот. Сначала сделайте резервную копию.
 - Стерео в 3D-сценах регулируется штатным ползунком 3D; нулевое положение оставляет один проход. Пустой файл `<SD>:/diva3ds/no_stereo` отключает выделение памяти под второй глаз.
 
 Краткая памятка для SD лежит в [`README_3DS.txt`](README_3DS.txt).
@@ -389,7 +423,7 @@ make cia
 - `make 3ds` / `make 3ds-o3ds` собирают иконку приложения (`build/icon.png`) из ваших локальных файлов игры (`$(AFS)`); если `$(AFS)` недоступен, рисуется простая запасная иконка. 3D-баннер для HOME Menu (`build/actor.*`) собирается только целью `make cia` из `$(AFS)`; в репозитории готовых ассетов игры нет.
 - Для `make cia` положите `makerom` и `bannertool` в `PATH`, а `pycgfx` (каталог `pycgfx/` с `main.py`) — в корень репозитория или укажите `PYCGFX=/путь/main.py`; Python для баннера — `BANNER_PYTHON` (по умолчанию `$(PYTHON)`), ему нужны `numpy`/`Pillow`.
 - `build/labels.h` генерируется автоматически из `tools/menu_labels.py`.
-- `make cia` кладёт `diva3ds.cia` в корень репозитория; установщики ищут его в `cias/`, в корне и на уровень выше.
+- `make cia` кладёт `diva3ds.cia` в корень репозитория; установщики ищут его в `cias/`, в корне проекта.
 - В Windows запускайте `make` из MSYS2 или WSL (рецепты Makefile используют команды POSIX-shell).
 
 ### Правовая информация

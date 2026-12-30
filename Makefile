@@ -63,6 +63,8 @@ diva3ds_o3ds.3dsx: build/diva3ds_o3ds.elf build/diva3ds_o3ds.smdh
 3ds-o3ds: diva3ds_o3ds.3dsx
 dist: diva3ds.3dsx diva3ds_o3ds.3dsx
 	mkdir -p dist/input dist/cias dist/3ds/diva3ds
+	mkdir -p dist/tools
+	cp tools/inspect_cpk.py dist/tools/
 	cp import_iso.py dist/
 	cp input/README.txt dist/input/
 	if [ -f diva3ds.cia ]; then cp diva3ds.cia dist/cias/; fi
@@ -149,9 +151,9 @@ cia: diva3ds.cia
 # with numpy/Pillow installed as described in README.md "CIA").
 PYCGFX ?= pycgfx/main.py
 BANNER_PYTHON ?= $(PYTHON)
-build/actor.cgfx: tools/banner_gltf.py build/actor.txt
+build/actor.cgfx: tools/banner_gltf.py tools/banner_spin.py build/actor.txt
 	$(BANNER_PYTHON) tools/banner_gltf.py
-	$(BANNER_PYTHON) $(PYCGFX) build/actor.gltf $@
+	$(BANNER_PYTHON) tools/banner_spin.py $(PYCGFX) build/actor.gltf $@
 	test $$(wc -c < $@) -lt 524288
 build/extended.smdh: build/icon.png
 	bannertool makesmdh -s "Project DIVA extend" -l "Project DIVA extend (3DS)" -p diva3ds -i $< -f "visible,allow3d,recordusage,extendedbanner" -o $@
@@ -159,9 +161,22 @@ build/diva.bnr: tools/banner.py build/actor.cgfx | build
 	$(BANNER_PYTHON) tools/banner.py
 	bannertool makebanner -ci build/actor.cgfx -a build/silent.wav -o $@
 diva3ds.cia: build/diva3ds.elf build/extended.smdh build/diva.bnr tools/diva.rsf
-	makerom -f cia -ver 34 -target t -exefslogo -rsf tools/diva.rsf -elf $< -icon build/extended.smdh -banner build/diva.bnr -o $@
+	makerom -f cia -ver 54 -target t -exefslogo -rsf tools/diva.rsf -elf $< -icon build/extended.smdh -banner build/diva.bnr -o $@
 
 build/banner_model: tools/banner_model.c $(CORE) $(HEADERS) | build
 	$(CC) $(PC) $(filter %.c,$^) -lpng16 -llz4 -lm -o $@
 build/actor.txt: build/banner_model
 	./build/banner_model "$(AFS)" > $@.tmp && mv $@.tmp $@
+
+# Distribution uses a generated badge and never opens the user's PSP image.
+.PHONY: public
+public: build/diva3ds.elf build/diva3ds_o3ds.elf tools/diva.rsf
+	mkdir -p build/public/cias build/public/3ds/diva3ds
+	$(PYTHON) tools/make_icon.py build/public/no-game build/public/icon.png
+	$(PYTHON) -c 'from PIL import Image; i=Image.open("build/public/icon.png"); b=Image.new("RGB",(256,128),(17,39,53)); b.paste(i.resize((96,96)),(80,16)); b.save("build/public/banner.png")'
+	$(PYTHON) tools/banner.py
+	bannertool makebanner -i build/public/banner.png -a build/silent.wav -o build/public/diva.bnr
+	bannertool makesmdh -s "diva3ds" -l "diva3ds 1.1" -p diva3ds -i build/public/icon.png -f "visible,allow3d,recordusage" -o build/public/icon.smdh
+	3dsxtool $< build/public/3ds/diva3ds/diva3ds.3dsx --smdh=build/public/icon.smdh
+	3dsxtool build/diva3ds_o3ds.elf build/public/3ds/diva3ds/diva3ds_o3ds.3dsx --smdh=build/public/icon.smdh
+	makerom -f cia -ver 54 -target t -exefslogo -rsf tools/diva.rsf -elf $< -icon build/public/icon.smdh -banner build/public/diva.bnr -o build/public/cias/diva3ds.cia

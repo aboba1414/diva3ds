@@ -1,3 +1,4 @@
+#include "game/game.h"
 #include "render_3d.h"
 #include "hud_pack.h"
 #include "igb.h"
@@ -14,6 +15,13 @@ extern const u8 shader_skin_start[], shader_skin_end[];
 static Scene *scene;
 static C3D_Tex textures[MAX_TEX], hud, result_panel;
 static C3D_RenderTarget *screen, *right_eye;
+static unsigned graphics;
+static float stereo_level(void) {
+  static bool active;
+  float v = graphics==VIDEO_STEREO && right_eye ? osGet3DSliderState() : 0.f;
+  active = v > (active ? .004f : .015f);
+  return active ? v : 0.f;
+}
 static void set_stereo(bool on) {
   if (gfxIs3D() != on)
     gfxSet3D(on);
@@ -38,8 +46,6 @@ static bool char_hidden = false;
 void renderer_set_hide_char(bool hide) { char_hidden = hide; }
 static char current_mod[16];
 static bool initialized, linked, skin_linked, result_ok, use_o3ds_tex;
-static FILE *rlog;
-static unsigned trace_n;
 static C3D_AttrInfo attr_static, attr_skin;
 static C3D_BufInfo buf_static, buf_skin;
 static void use_static_pipeline(void) {
@@ -59,6 +65,13 @@ void renderer_set_fade(int alpha255, bool white) {
   fade_is_white = white;
 }
 void renderer_set_result_rank(unsigned rank) { result_rank = rank; }
+static float room_pitch, room_focus_x, room_focus_z;
+static bool room_auto, room_fixed, room_focus_set;
+void renderer_room_camera(float pitch, bool automatic, bool locked) {
+  room_pitch=pitch;
+  room_auto=automatic;
+  room_fixed=locked;
+}
 void renderer_set_home_cam(float yaw_deg, float zoom) {
   home_yaw_deg = yaw_deg;
   home_zoom = zoom < -1.0f ? -1.0f : zoom > 1.0f ? 1.0f : zoom;
@@ -120,6 +133,25 @@ static void upload_bones_mapped(unsigned base, const uint8_t *map,
     C3D_FVUnifSet(GPU_VERTEX_SHADER, u + 2, m[8], m[9], m[10], m[11]);
   }
 }
+// Combine adjacent runs only inside the same draw pass and bone palette.
+static unsigned draw_count[MAX_MESH];
+static void group_meshes(const Scene *s) {
+  for (unsigned i = s->nm; i-- > 0;) {
+    const Mesh *m = &s->mesh[i];
+    unsigned next = i + 1;
+    draw_count[i] = m->count;
+    if (next == s->nm || next == s->stage_meshes || next == s->body_meshes ||
+        next == s->second.first || next == s->second.split || next == s->second.end)
+      continue;
+    const Mesh *n = &s->mesh[next];
+    if (m->offset + m->count == n->offset && m->texture == n->texture &&
+        m->field_id == n->field_id && m->blend == n->blend &&
+        m->count % 3 == 0 && m->count + draw_count[next] <= 65535u) {
+      draw_count[i] += draw_count[next];
+      draw_count[next] = 0;
+    }
+  }
+}
 const char *renderer_module(void) {
   return scene && scene->actor_module[0][0] ? scene->actor_module[0] : NULL;
 }
@@ -159,6 +191,7 @@ bool renderer_set_pv(const char *root, int pv, const char *mod, FILE *log) {
     goto fail;
   memcpy(vbo, scene->v, scene->nv * sizeof *vbo);
   build_extras(vbo + scene->nv);
+  group_meshes(scene);
   memcpy(indices, scene->idx, scene->ni * 2);
   GSPGPU_FlushDataCache(vbo, (scene->nv + EXTRA_VERTS) * sizeof *vbo);
   if (scene->ni)
@@ -195,6 +228,7 @@ bool renderer_set_pv(const char *root, int pv, const char *mod, FILE *log) {
   BufInfo_Add(&buf_skin, vbo, sizeof(Vertex), 5, 0x43210);
   C3D_SetAttrInfo(&attr_static);
   C3D_SetBufInfo(&buf_static);
+  room_focus_set=false;
   current_pv = pv;
   if (pv != 0)
     clip = motion_load(root, pv, scene);
@@ -209,9 +243,40 @@ fail:
   release_scene_gpu();
   return false;
 }
+static void link_screen(bool quality) {
+  C3D_RenderTargetSetOutput(screen, GFX_TOP, GFX_LEFT,
+                            GX_TRANSFER_FLIP_VERT(0) |
+                                GX_TRANSFER_OUT_TILED(0) |
+                                GX_TRANSFER_RAW_COPY(0) |
+                                GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) |
+                                GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8) |
+                                GX_TRANSFER_SCALING(quality ? GX_TRANSFER_SCALE_XY : GX_TRANSFER_SCALE_NO));
+}
+
+bool renderer_video(unsigned preset) {
+  if (!initialized || !screen || preset>=VIDEO_COUNT ||
+      (preset==VIDEO_STEREO && !right_eye)) return false;
+  if (graphics==preset) return true;
+  bool quality=preset==VIDEO_QUALITY;
+  // Drain the previous transfer before switching the top LCD output.
+  if (!C3D_FrameBegin(0)) return false;
+  C3D_FrameEnd(0);
+  if (quality != (graphics==VIDEO_QUALITY)) {
+    C3D_RenderTarget *next=C3D_RenderTargetCreate(quality?480:240,quality?800:400,
+        GPU_RB_RGBA8,GPU_RB_DEPTH24_STENCIL8);
+    if (!next) return false;
+    set_stereo(false);
+
+    C3D_RenderTargetDelete(screen);
+    screen=next;
+    link_screen(quality);
+  }
+  graphics=preset;
+  set_stereo(stereo_level()>0.f);
+  return true;
+}
+
 bool renderer_open(const char *root, FILE *log) {
-  rlog = log;
-  trace_n = 0;
 #ifdef OLD3DS
   use_o3ds_tex = true;
 #else
@@ -227,13 +292,7 @@ bool renderer_open(const char *root, FILE *log) {
       C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
   if (!screen)
     goto fail;
-  C3D_RenderTargetSetOutput(screen, GFX_TOP, GFX_LEFT,
-                            GX_TRANSFER_FLIP_VERT(0) |
-                                GX_TRANSFER_OUT_TILED(0) |
-                                GX_TRANSFER_RAW_COPY(0) |
-                                GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) |
-                                GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8) |
-                                GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO));
+  link_screen(false);
   // The slider controls rendering. no_stereo also saves the second target allocation.
   if (stereo_requested) {
     right_eye =
@@ -324,7 +383,7 @@ fail:
   return false;
 }
 bool renderer_draw(float time, const PvState *pv, uint16_t *overlay,
-                   bool dirty) {
+                   int dirty) {
   if (!scene || !vbo || !indices)
     return false;
   unsigned cam = pv ? (pv->camera % 6u) : 0u;
@@ -340,8 +399,19 @@ bool renderer_draw(float time, const PvState *pv, uint16_t *overlay,
   static float partner[MAX_BONE][12];
   bool posed = false;
   bool is_title = (!pv && current_pv <= -2 && current_pv >= -6);
+  bool in_room = !pv && is_room_scene(current_pv);
   bool is_res = (!pv && (current_pv == -10 || current_pv == -11));
-  if (!pv && clip && (is_title || is_res || pose_kind != 1)) {
+  if (in_room) {
+    posed=room_pose(clip,scene,time,bm);
+    if (posed && (!room_fixed || !room_focus_set)) {
+      const float *o=scene->bones[0].origin;
+      float x=bm[0][3], z=bm[0][11];
+      for (int i=0;i<3;i++) { x+=bm[0][i]*o[i]; z+=bm[0][8+i]*o[i]; }
+      room_focus_x=fmaxf(-7.f,fminf(7.f,x));
+      room_focus_z=fmaxf(-5.f,fminf(5.f,z));
+      room_focus_set=true;
+    }
+  } else if (!pv && clip && (is_title || is_res || pose_kind != 1)) {
     unsigned slot = is_title         ? 0u
                     : is_res         ? (result_rank <= 5u ? result_rank : 0u)
                     : pose_kind == 2 ? 1u
@@ -365,7 +435,7 @@ bool renderer_draw(float time, const PvState *pv, uint16_t *overlay,
   }
   if (!C3D_FrameBegin(C3D_FRAME_NONBLOCK))
     return false;
-  float stereo = right_eye ? osGet3DSliderState() : 0.f;
+  float stereo = stereo_level();
   set_stereo(stereo > 0.f);
   /* Flush dynamic VBO / HUD buffers before GPU frame begin */
   if ((is_title || current_pv == -7 || current_pv == -1 || current_pv == -10) &&
@@ -400,20 +470,10 @@ bool renderer_draw(float time, const PvState *pv, uint16_t *overlay,
       }
   if (dirty) {
     u32 *out = hud.data;
-    hud_pack(out, overlay, ui_alpha_mode ? ui_alpha : NULL,
-             pv ? hit_alpha : NULL);
-    GSPGPU_FlushDataCache(hud.data, 512 * 240 * 4);
-  }
-  unsigned tr = trace_n;
-  if (tr < 3 && rlog) {
-    fprintf(rlog, "gpu_f%u: begin\n", tr);
-    fflush(rlog);
-    fsync(fileno(rlog));
-  }
-  if (tr < 3 && rlog) {
-    fprintf(rlog, "gpu_f%u: draw\n", tr);
-    fflush(rlog);
-    fsync(fileno(rlog));
+    unsigned start = dirty==HUD_CONTROLS ? 224 : 0;
+    hud_pack_from(start,out,overlay,ui_alpha_mode ? ui_alpha : NULL,
+                  pv ? hit_alpha : NULL);
+    GSPGPU_FlushDataCache(out+512*start,512*(240-start)*sizeof *out);
   }
   u32 sky = chance ? 0xf8d888ffu : 0x78c0efffu;
   if (!pv)
@@ -479,6 +539,22 @@ bool renderer_draw(float time, const PvState *pv, uint16_t *overlay,
           ey = ty = 6.0f;
           ez = 277.6685f;
         }
+      } else if (in_room) {
+        float angle=home_yaw_deg*.017453293f;
+        float zoom=home_zoom;
+        if (room_auto) {
+          angle=.68f*sinf(time*.26f);
+          zoom=.46f+.38f*cosf(time*.33f);
+        }
+        float radius=8.4f-3.5f*zoom;
+        tx=room_focus_x;
+        tz=room_focus_z;
+        ty=3.65f+1.15f*zoom;
+        ex=fmaxf(-12.0f,tx+radius*sinf(angle));
+        ez=fminf(10.8f,tz+radius*cosf(angle));
+
+        ey=ty+1.5f+room_pitch;
+        if (ez>7.5f && ex>-4.2f) ey=fmaxf(ey,5.4f);
       } else if (current_pv == -11) {
         /* Keep the PSP crane timing. Frame the spotlight on field_sys layer 3.
          */
@@ -541,6 +617,7 @@ bool renderer_draw(float time, const PvState *pv, uint16_t *overlay,
                       ? 3.0932f
                       : 3.6661f) *
                  0.017453293f)
+          : in_room ? .94f
           : (is_res || is_home) ? 0.16085f
                                 : 0.70f;
       float near_z = is_title ? 60.0f : (is_res || is_home) ? 10.0f : 0.1f;
@@ -559,7 +636,7 @@ bool renderer_draw(float time, const PvState *pv, uint16_t *overlay,
         float dz = shot_valid ? shot.eye[2] - shot.target[2] : ez - tz;
         focus = fmaxf(.1f, sqrtf(dx * dx + dy * dy + dz * dz));
       }
-      float shift = (eye ? -1.f : 1.f) * stereo * .008f * focus /
+      float shift = (eye ? -1.f : 1.f) * stereo * .014f * focus /
                     fmaxf(.1f, fabsf(proj.r[1].x));
       view.r[0].w += shift;
       proj.r[1].z += proj.r[1].x * shift / focus;
@@ -591,7 +668,7 @@ bool renderer_draw(float time, const PvState *pv, uint16_t *overlay,
       for (unsigned i = 0; i < scene->stage_meshes; i++) {
         Mesh *mesh = scene->mesh + i;
         int mp = mesh->blend == 0 ? 0 : mesh->blend == 1 ? 1 : 2;
-        if (mp != pass)
+        if (!draw_count[i] || mp != pass)
           continue;
         if (pass == 2 && mesh->blend != last_sblend) {
           last_sblend = mesh->blend;
@@ -611,7 +688,7 @@ bool renderer_draw(float time, const PvState *pv, uint16_t *overlay,
         if (current_pv == -1 && (mesh->texture == 5 || mesh->texture == 6))
           continue;
         C3D_TexBind(0, textures + mesh->texture);
-        C3D_DrawElements(GPU_TRIANGLES, mesh->count, C3D_UNSIGNED_SHORT,
+        C3D_DrawElements(GPU_TRIANGLES, draw_count[i], C3D_UNSIGNED_SHORT,
                          indices + mesh->offset);
       }
     }
@@ -696,7 +773,7 @@ bool renderer_draw(float time, const PvState *pv, uint16_t *overlay,
         for (unsigned i = first; i < end; i++) {
           Mesh *mesh = scene->mesh + i;
           int mp = mesh->blend == 0 ? 0 : 1;
-          if (mp != cp)
+          if (!draw_count[i] || mp != cp)
             continue;
           if (mesh->blend != last_blend) {
             last_blend = mesh->blend;
@@ -721,7 +798,7 @@ bool renderer_draw(float time, const PvState *pv, uint16_t *overlay,
             uploaded = region;
           }
           C3D_TexBind(0, textures + mesh->texture);
-          C3D_DrawElements(GPU_TRIANGLES, mesh->count, C3D_UNSIGNED_SHORT,
+          C3D_DrawElements(GPU_TRIANGLES, draw_count[i], C3D_UNSIGNED_SHORT,
                            indices + mesh->offset);
         }
       }
@@ -786,13 +863,6 @@ bool renderer_draw(float time, const PvState *pv, uint16_t *overlay,
     }
   }
   C3D_FrameEnd(0);
-  if (tr < 3 && rlog) {
-    fprintf(rlog, "gpu_f%u: end\n", tr);
-    fflush(rlog);
-    fsync(fileno(rlog));
-  }
-  if (trace_n < 3)
-    trace_n++;
   return true;
 }
 void renderer_draw_2d(uint16_t *overlay, bool dirty) {
@@ -800,52 +870,39 @@ void renderer_draw_2d(uint16_t *overlay, bool dirty) {
     return;
   if (!C3D_FrameBegin(C3D_FRAME_SYNCDRAW))
     return;
-  set_stereo(false);
+  bool stereo = stereo_level() > 0.f;
+  set_stereo(stereo);
   if (dirty) {
     hud_pack(hud.data, overlay, NULL, NULL);
     GSPGPU_FlushDataCache(hud.data, 512 * 240 * 4);
   }
-  unsigned tr = trace_n;
-  if (tr < 3 && rlog) {
-    fprintf(rlog, "gpu_f%u: begin2d\n", tr);
-    fflush(rlog);
-    fsync(fileno(rlog));
-  }
-  if (tr < 3 && rlog) {
-    fprintf(rlog, "gpu_f%u: draw2d\n", tr);
-    fflush(rlog);
-    fsync(fileno(rlog));
-  }
-  C3D_RenderTargetClear(screen, C3D_CLEAR_ALL, 0x000000ffu, 0);
-  C3D_FrameDrawOn(screen);
-  use_static_pipeline();
-  C3D_Mtx m;
-  Mtx_OrthoTilt(&m, 0, 400, 240, 0, -1, 1, false);
-  C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, loc, &m);
-  C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-  C3D_AlphaTest(false, GPU_ALWAYS, 0);
+  // A flat image belongs at zero parallax. Keep stereo output live across loads.
   C3D_TexEnv *env = C3D_GetTexEnv(0);
-  C3D_TexEnvInit(env);
-  C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, 0, 0);
-  C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
-  C3D_TexBind(0, &hud);
-  C3D_DrawArrays(GPU_TRIANGLE_STRIP, scene->nv, 4);
+  for (int eye = 0; eye < (stereo ? 2 : 1); ++eye) {
+    C3D_RenderTarget *target = eye ? right_eye : screen;
+    C3D_RenderTargetClear(target, C3D_CLEAR_ALL, 0x000000ffu, 0);
+    C3D_FrameDrawOn(target);
+    use_static_pipeline();
+    C3D_Mtx m;
+    Mtx_OrthoTilt(&m, 0, 400, 240, 0, -1, 1, false);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, loc, &m);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, 0, 0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    C3D_TexBind(0, &hud);
+    C3D_DrawArrays(GPU_TRIANGLE_STRIP, scene->nv, 4);
+  }
   env = C3D_GetTexEnv(0);
   C3D_TexEnvInit(env);
   C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
   C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
   C3D_AlphaTest(true, GPU_GREATER, 16);
   C3D_FrameEnd(0);
-  if (tr < 3 && rlog) {
-    fprintf(rlog, "gpu_f%u: end2d\n", tr);
-    fflush(rlog);
-    fsync(fileno(rlog));
-  }
-  if (trace_n < 3)
-    trace_n++;
 }
 void renderer_close(void) {
-  rlog = NULL;
   // Deleting linked targets drains the command queue. Do not wait for
   // another pair of LCD refresh events after APT has requested shutdown.
   if (right_eye) {
@@ -857,6 +914,8 @@ void renderer_close(void) {
     screen = NULL;
   }
   set_stereo(false);
+
+  graphics=VIDEO_STEREO;
   release_scene_gpu();
   if (scene) {
     free(scene);

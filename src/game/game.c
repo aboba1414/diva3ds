@@ -2,6 +2,7 @@
 #include "probe.h"
 #include "shop_data.h"
 #include <stdlib.h>
+#include <time.h>
 #include <stdio.h>
 #include <sys/stat.h>
 #ifdef __3DS__
@@ -28,13 +29,19 @@ bool profile_select(Game *g, bool fresh) {
   int i=g->cursor;
   if ((unsigned)i>=3) return false;
   if (fresh) {
-    if (g->occupied[i]) return false;
+    if (g->occupied[i] && !(g->picker==1 && g->slot_confirm)) return false;
     save_init(&tmp);
     tmp.lang=g->save.lang;
+    tmp.psp_notes=g->save.psp_notes;
+    if (g->occupied[i] && !save_store(&tmp,profile_path(i))) return false;
   } else if (!save_load(&tmp,profile_path(i))) return false;
   g->save=tmp;
+  g->room_sleep_at=g->room_alarm_at=g->room_wake_at=g->room_now=0;
+  g->room_asleep=g->timer_ring=g->timer_save=false;
+  g->queue_count=g->queue_pos=0;
   g->has_save=!fresh;
   g->profile=i;
+  g->locked_row=0;
   g->home_sel=g->sel=g->mod_sel=g->saved_module=g->help_equipped=0;
   g->manual_save=g->rhythm_sel=g->room_sel=g->shop_sel=0;
   g->hit_se=1;
@@ -42,6 +49,7 @@ bool profile_select(Game *g, bool fresh) {
   g->diff=tmp.last_diff;
   g->sel=career_step(g,0);
   g->onboard_step=g->onboard_action=g->onboard_msg=0;
+  g->slot_confirm=false;
   g->picker=g->lesson=0;
   return true;
 }
@@ -584,7 +592,7 @@ unsigned touch_key(int x, int y) {
 }
 /* Free Play order. Four parallel chains, each clear unlocks the next
  * song in that column. Save slots remain indexed by archive catalog. */
-int career_list(const Game *g, int out[36]) {
+static int career_order(const Game *g, int out[36], bool placeholders) {
   static const int ids[36] = {94, 84, 86, 78, 91, 83, 72, 74, 80, 53, 73, 39,
                               87, 70, 71, 85, 88, 96, 65, 75, 93, 40, 79, 68,
                               69, 76, 82, 89, 67, 92, 81, 37, 41, 77, 90, 95};
@@ -610,10 +618,15 @@ int career_list(const Game *g, int out[36]) {
           if (g->save.slots[prev][d].rank >= 2 && g->save.slots[prev][d].plays)
             open = true;
     }
-    if (open)
-      out[n++] = s;
+    if (open || placeholders) out[n++] = open ? s : -1;
   }
   return n;
+}
+int career_rows(const Game *g, int out[36]) {
+  return career_order(g,out,true);
+}
+int career_list(const Game *g, int out[36]) {
+  return career_order(g,out,false);
 }
 int career_step(const Game *g, int delta) {
   int list[36], n = career_list(g, list);
@@ -716,4 +729,66 @@ enum ResultAction result_action(Game *g, unsigned down) {
   if ((down & 4) || ((down & 2) && g->result_sel == count - 1))
     return RESULT_BACK;
   return RESULT_WAIT;
+}
+
+void room_clock(Game *g, int64_t now, int minute, int second) {
+  g->room_now=now;
+  if (g->save.wake_minute_plus_one && !g->room_wake_at) {
+    int delta=(g->save.wake_minute_plus_one-1-minute)*60-second;
+    g->room_wake_at=now+delta+(delta<=0?86400:0);
+  }
+  if (g->room_sleep_at && now>=g->room_sleep_at) {
+    g->room_sleep_at=0;
+    g->room_asleep=true;
+    g->room_play=g->room_paused=false;
+  }
+  if (g->room_alarm_at && now>=g->room_alarm_at) {
+    g->room_alarm_at=0;
+    g->room_asleep=false;
+    g->timer_ring=true;
+  }
+  if (g->room_wake_at && now>=g->room_wake_at) {
+    g->room_wake_at=0;
+    g->room_asleep=false;
+    if (g->save.wake_song<g->songs) {
+      g->room_track=g->save.wake_song;
+      g->room_play=true;
+      g->room_queue=g->room_paused=false;
+      g->transport=4;
+    }
+    g->timer_ring=true;
+  }
+}
+void room_tick(Game *g,bool testing) {
+  time_t now=time(NULL);
+  if (now<=0) return;
+  if (g->timer_save) {
+    if (!testing && !save_store(&g->save,profile_path(g->profile)))
+      g->shop_sfx=3;
+    g->timer_save=false;
+  }
+  if (g->room_now==now && (!g->save.wake_minute_plus_one || g->room_wake_at)) return;
+  struct tm *tm=localtime(&now);
+  if (tm) room_clock(g,now,tm->tm_hour*60+tm->tm_min,tm->tm_sec);
+}
+
+void video_load(Game *g, const char *path) {
+  g->graphics=VIDEO_STEREO;
+  g->fps60=false;
+  FILE *fp=fopen(path,"r");
+  if (!fp) return;
+  unsigned preset,fps;
+  if (fscanf(fp,"D3V1 %u %u",&preset,&fps)==2 &&
+      preset<VIDEO_COUNT && (fps==30 || fps==60)) {
+    g->graphics=preset;
+    g->fps60=fps==60;
+  }
+  fclose(fp);
+}
+
+bool video_store(const Game *g, const char *path) {
+  FILE *fp=fopen(path,"w");
+  if (!fp) return false;
+  int n=fprintf(fp,"D3V1 %u %u\n",g->graphics,g->fps60?60u:30u);
+  return fclose(fp)==0 && n>0;
 }

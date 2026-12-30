@@ -5,9 +5,12 @@
 #include "tex.h"
 #include "ui.h"
 #include <math.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 static Cpk data;
+static Texture arrival[4];
+static float sweep[4][2];
 static Texture thumbs[2], sprite, pv_start_tex, tgt_glow, tgt_ring, tgt_arrow,
     pointer, load_base, line_btn[4];
 /* Lazy 2-slot atlas cache: hdr slot = 8 (menu_title_modl), thumb slot = 0..7 */
@@ -83,11 +86,13 @@ static int selected;
 uint8_t ui_alpha[400 * 240];
 bool ui_alpha_mode;
 static uint8_t ov_alpha_active;
+static unsigned judge_alpha=255;
 extern uint8_t hit_alpha[400 * 240];
 /* Pre-baked 28x28 RGBA note/target badges: [kind_group][button] */
 /* groups: 0=norm target, 1=hold target, 2=norm fly, 3=double fly, 4=hold fly */
 static uint32_t badge_px[6][4][28 * 28];
 static bool badges_ready;
+static void editor_key(int x,int y,int kind,bool classic);
 // Match hud_pack: before the first effect, nonzero RGB565 belongs to
 // the opaque HUD. Subsequent layers use the accumulated straight alpha.
 static inline unsigned overlay_alpha(int idx, uint16_t rgb) {
@@ -112,6 +117,7 @@ static void blit_flip(uint16_t *dst, int height, int x, int y, int w, int h,
     for (int j = 0; j < h; j++) {
       uint32_t p = tex_get(t, u, row[j]);
       unsigned sa = p & 255;
+      if (judge_alpha!=255) sa=div255(sa*judge_alpha);
       if (!sa)
         continue;
       int idx = (i + x) * height + height - 1 - y - j;
@@ -240,6 +246,7 @@ enum {
   ROOM_PLAYER,
   EDIT_KEYS,
   EDIT_FRAME,
+  MUSIC_BAR,
   ATLAS_COUNT
 };
 static const char *const atlases[ATLAS_COUNT] = {
@@ -251,7 +258,7 @@ static const char *const atlases[ATLAS_COUNT] = {
     "menu_title_room.png", "menu_title_shop.png", "menu_title_edit.png",
     "menu_title_adhk.png", "menu_title_plys.png", "menu_title_optn.png",
     "shop_base_01.png",    "room_base_01.png",    "edit_base_02.png",
-    "edit_base_01.png"};
+    "edit_base_01.png", "menu_title_msbx.png"};
 static Texture atl[ATLAS_COUNT];
 static uint8_t font[4][384 * 384];
 static uint16_t glyph[65536];
@@ -304,6 +311,8 @@ static bool front_load(void) {
 }
 static uint16_t *screen;
 static uint16_t borders[2][400 * 240];
+// Only the two HUD strips carry coverage. Keep the rest of the scene clear.
+static uint8_t border_alpha[2][400][80];
 static int px(int v) { return (v * 400 + 240) / 480; }
 static int py(int v) { return (v * 240 + 136) / 272; }
 static void box(int x, int y, int w, int h, uint16_t color) {
@@ -381,10 +390,26 @@ static void label_screen(int sx, int sy, const char *str, int clip_x0,
           unsigned a = font[k][(v + j) * 384 + u + i];
           if (a >= 64) {
             int idx = dx * 240 + 239 - sy - j;
+            if (ov_alpha_active) {
+              blend_ov_rgba(screen,dx,sy+j,(color>>11)*255/31,
+                            ((color>>5)&63)*255/63,(color&31)*255/31,a);
+              continue;
+            }
             if (a > 190 || ui_alpha_mode) {
-              screen[idx] = color;
-              if (ui_alpha_mode)
-                ui_alpha[idx] = (uint8_t)(a > 190 ? 255 : a);
+              if (ui_alpha_mode && a <= 190 && ui_alpha[idx]) {
+                // Glyph antialiasing must not erase the panel under it.
+                unsigned da = ui_alpha[idx], inv = 255 - a;
+                unsigned oa = a + div255(da * inv);
+                uint16_t d = screen[idx];
+                unsigned r = blend_oa((color>>11)*a*255u + (d>>11)*da*inv,oa,31);
+                unsigned g = blend_oa(((color>>5)&63)*a*255u + ((d>>5)&63)*da*inv,oa,63);
+                unsigned b = blend_oa((color&31)*a*255u + (d&31)*da*inv,oa,31);
+                screen[idx] = (r<<11)|(g<<5)|b;
+                ui_alpha[idx] = oa;
+              } else {
+                screen[idx] = color;
+                if (ui_alpha_mode) ui_alpha[idx] = a > 190 ? 255 : a;
+              }
             } else {
               uint16_t d = screen[idx];
               unsigned sr = color >> 11, sg = (color >> 5) & 63, sb = color & 31;
@@ -437,6 +462,34 @@ static void draw_marquee(const char *str, unsigned anim_ms) {
   int off = (int)((anim_ms * 36u / 1000u) % (unsigned)span);
   int x = 396 - off;
   label_screen(x, py(255), str, 4, 396, 65535);
+}
+static void control_strip(const char *const *keys,const char *const *actions,
+                          int n,unsigned ms) {
+  int widths[8],span=0;
+  for(int i=0;i<n;i++){
+    widths[i]=label_px_width(keys[i])+10;
+    span+=widths[i]+label_px_width(actions[i])+14;
+  }
+  int first=8-(int)((ms*34u/1000u)%(unsigned)span);
+  for(int x=first;x<396;) {
+    for(int i=0;i<n;i++){
+      int w=widths[i];
+      if(x+w>4 && x<396) {
+        for(int dx=0;dx<w;dx++) for(int dy=0;dy<13;dy++){
+          if(x+dx<4 || x+dx>=396) continue;
+          if((dx<2 || dx>=w-2) && (dy==0 || dy==12)) continue;
+          int idx=(x+dx)*240+239-py(255)-dy;
+          screen[idx]=0xdedf;
+          if(ui_alpha_mode) ui_alpha[idx]=255;
+        }
+        label_screen(x+5,py(255),keys[i],4,396,0x0844);
+      }
+      x+=w+3;
+      label_screen(x,py(255),actions[i],4,396,65535);
+      x+=label_px_width(actions[i])+11;
+    }
+    if(span<=388) break;
+  }
 }
 static void draw_stars_10(int x, int y, unsigned stars) {
   if (stars > 10u)
@@ -533,7 +586,7 @@ static void draw_header_dp(int header, unsigned dp) {
     part(header, 32, 24, 208, 24, 0, 0);
   }
   /* Replace nearest-neighbor shredded baked "POINT" with crisp text + uniform 8px digits */
-  box_alpha(410, 4, 70, 14, 0x0863, 210);
+  box(371, 5, 39, 10, 0x0863);
   label_screen(px(372), py(4), "POINT", 0, 400, 0xc7ff);
   if (dp > 9999999u)
     dp = 9999999u;
@@ -580,6 +633,59 @@ void art_demo(uint16_t *dst, unsigned time) {
     part(LOGO, 0, 32, 208, 16, 6, 235);
   part(LOGO, 0, 48, 208, 16, 6, 251);
 }
+/* Room windows share the stretchable border, title and cursor in menu_base_01. */
+static void room_strip(int u,int v,int w,int h,int x,int y,int dw,int dh) {
+  blit(screen,240,px(x),py(y),px(x+dw)-px(x),py(y+dh)-py(y),atl+BAR,u,v,w,h);
+}
+static void room_window(int w,int y,int n,int top,int count,const char *title_text) {
+  int h=n*20+28-(n==6?10:0);
+  room_strip(0,0,186,32,7,y,w,32);
+  /* Stretch the body separately from the fixed scrollbar gutter. */
+  for (int i=0;i<3;i++) {
+    int v=i==0?32:i==1?50:96, sh=i==0?18:i==1?46:8;
+    int dy=y+(i==0?28:i==1?46:h+22), dh=i==1?h-24:sh;
+    room_strip(0,v,166,sh,7,dy,w-20,dh);
+    room_strip(166,v,20,sh,w-13,dy,20,dh);
+  }
+  label_center(7+w/2,y+7,title_text,65535);
+  label(18,y+7,"<",40,0x867a);
+  label(w-12,y+7,">",w+4,0x867a);
+  int length=h-32, thumb=count>n ? length*n/count : length;
+  int offset=count>n ? (length-thumb)*top/(count-n) : 0;
+  box(w-5,y+46+offset,4,thumb,0x361f);
+  part(BAR,top?196:212,70,16,16,w-11,y+29);
+  part_flip(BAR,top+n<count?196:212,70,16,16,w-11,y+h+13,true);
+}
+static void room_row(int w,int y,int row,bool selected_row,const char *name) {
+  int top=y+44+row*20;
+  room_strip(selected_row?136:4,selected_row?124:106,selected_row?120:160,
+             selected_row?18:16,11,top,w-26,17);
+  label(31,top+2,name,w-18,selected_row?65535:0xbdf7);
+}
+static void menu_controls(const Game *g,int mode,unsigned anim_ms) {
+  const char *const *L_words = g->save.lang ? words_en : words;
+  if (mode==MENU || mode==MENU_DIFF) {
+    const char *keys[]={"D-PAD","L","R","Y","X","A","B","START"};
+    const char *actions[]={L_words[5],L_words[35],L_words[36],L_words[37],
+                            L_words[38],L_words[26],L_words[7],L_words[34]};
+    control_strip(keys,actions,8,anim_ms);
+  } else {
+    const char *keys[]={"D-PAD","A","SELECT","C-PAD"};
+    const char *actions[]={L_words[5],L_words[26],L_words[32],L_words[33]};
+    control_strip(keys,actions,4,anim_ms);
+  }
+}
+/* The help strip is exactly the bottom two tile rows on the 400x240 HUD. */
+void art_refresh_controls(uint16_t *dst,const Game *g,int mode,unsigned ms) {
+  screen=dst;
+  ui_alpha_mode=true;
+  for (unsigned x=0;x<400;x++) {
+    memset(dst+240*x,0,16*sizeof *dst);
+    memset(ui_alpha+240*x,0,16);
+  }
+  part(HELP,32,110,480,18,0,254);
+  menu_controls(g,mode,ms);
+}
 void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
   screen = dst;
   char tmp[64];
@@ -589,16 +695,10 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
     int bob = 0;
     part(LOGO, 0, 64, 262, 122, 212, 42 + bob);
     if (g->title_menu) {
-      /* PSP title.png: y=0/64 highlighted (selected), y=16/80 unselected */
-      if (g->save.lang) {
-        const char *items[]={"NEW GAME","LOAD GAME","SD DATA"};
-        for (int i=0;i<3;i++)
-          label(12,213+i*19,items[i],202,i==g->title_sel?blue:white);
-      } else {
+      // PSP lettering and selection outlines are already in both title atlases.
       part(LOGO, 0, g->title_sel == 0 ? 0 : 16, 136, 16, 0, 213);
       part(LOGO, 136, g->title_sel == 1 ? 0 : 16, 136, 16, 0, 232);
       part(LOGO, 262, g->title_sel == 2 ? 64 : 80, 218, 16, 0, 251);
-      }
       part(LOGO, 208, 32, 208, 32, 272, 238);
     } else {
       bool blink = ((anim_ms / 450u) & 1u) != 0;
@@ -728,10 +828,11 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
   if (mode == ONBOARD) {
     if (g->picker || g->lesson) {
       part(OPT_BAR, 32, 0, 480, 24, 0, 0);
-      label(24, 5, g->picker ? "SYSTEM DATA" : "TUTORIAL", 380, white);
+      box(21,2,173,19,0x0864);
+      label(24, 4, g->picker ? "SYSTEM DATA" : "TUTORIAL", 380, white);
       popup_sized_alpha(16,38,20,7,232);
       if (g->picker) {
-        label_center(240,55,g->picker==1?"NEW GAME - EMPTY SLOT":"LOAD SYSTEM DATA",white);
+        label_center(240,55,g->picker==1?"NEW GAME - SELECT SLOT":"LOAD SYSTEM DATA",white);
         for (int i=0;i<3;i++) {
           char row[80];
           unsigned t=g->slot_sec[i];
@@ -740,7 +841,17 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
           else snprintf(row,sizeof row,"%c %02d   %s",i==g->cursor?'>':' ',i+1,g->occupied[i]?"DAMAGED":"EMPTY");
           label(68,89+28*i,row,440,i==g->cursor?blue:white);
         }
-        label_center(240,190,g->onboard_msg==4?"SLOT UNAVAILABLE":"UP/DOWN   A: OK   B: BACK",white);
+        if (g->slot_confirm) {
+          snprintf(tmp,sizeof tmp,"%s SLOT %02d?  A: CONFIRM   B: CANCEL",
+                   g->picker==1?"OVERWRITE":"DELETE",g->cursor+1);
+          label_center(240,190,tmp,0xffe0);
+        } else {
+          const char *msg=g->onboard_msg==4?"SLOT UNAVAILABLE":
+            g->onboard_msg==5?"SD CARD ERROR":g->onboard_msg==2?"SAVE DELETED":
+            g->picker==2 && g->occupied[g->cursor] ? "UP/DOWN   A: LOAD   X: DELETE   B: BACK":
+            "UP/DOWN   A: OK   B: BACK";
+          label_center(240,190,msg,white);
+        }
       } else {
         static const char *const lesson[]={"","PRESS X OR TAP THE TOP","PRESS A OR TAP RIGHT","PRESS B OR TAP THE BOTTOM","PRESS Y OR TAP LEFT","D-PAD UP ALSO PLAYS X","D-PAD RIGHT ALSO PLAYS A","D-PAD DOWN ALSO PLAYS B","D-PAD LEFT ALSO PLAYS Y","PRESS A AND RIGHT TOGETHER","HOLD B UNTIL THE END NOTE","A: PLAY THE TUTORIAL   B: BACK"};
         label_center(240,54,"IEVAN POLKKA - TRAINING",blue);
@@ -855,7 +966,14 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
     header = OPT_BAR;
     break;
   }
-  draw_header_dp(header, (unsigned)g->save.total_dp);
+  if (mode != ROOM_INSIDE || g->room_sub>=TIMER_SETUP)
+    draw_header_dp(header, (unsigned)g->save.total_dp);
+  else if (!g->room_view_only && g->room_sub >= MUSIC_MENU) {
+    part(MUSIC_BAR,32,0,480,24,0,0);
+    part(MUSIC_BAR,32,24,208,24,0,0);
+  }
+  if (mode==ROOM_INSIDE && !ui_alpha_mode && (g->room_sub<MUSIC_MENU || g->room_view_only)) box(0,0,480,22,0x0843);
+  if (mode==ROOM_INSIDE) part(ROOM_PLAYER,126,88,20,20,451,23);
   part(HELP, 32, 110, 480, 18, 0, 254);
 
   if (mode == CONFIRM) {
@@ -1204,9 +1322,9 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
     goto draw_popup;
   }
 
-  /* ==================== OPTIONS (PSP HOME-STYLE 10 ROWS) ==================== */
+  /* ==================== OPTIONS (PSP HOME-STYLE 11 ROWS) ==================== */
   if (mode == OPTIONS) {
-    int n_opt = 10;
+    int n_opt = OPTION_COUNT;
     int cur = g->option_sel;
     if (cur < 0)
       cur = 0;
@@ -1232,7 +1350,7 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
       } else {
         part(SMALL, ic * 24, 72, 24, 24, 10, y - 8);
       }
-      label(44, y - 5, L_opt[i], 178, act ? white : muted);
+      label(44, y - 5, i==OPT_GRAPHICS?"Graphics":i==OPT_FPS?"Frame Limit":L_opt[i], 178, act ? white : muted);
       tmp[0] = 0;
       if (i == 0)
         snprintf(tmp, sizeof tmp, "%d", (int)g->save.pv_bgm_vol / 10);
@@ -1250,19 +1368,33 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
         snprintf(tmp, sizeof tmp, "%s", g->save.no_fail ? "ON" : "OFF");
       else if (i == 9)
         snprintf(tmp, sizeof tmp, "%s", g->save.lang ? "EN" : "JP");
+      else if (i == 10)
+        snprintf(tmp, sizeof tmp, "%s", g->save.psp_notes ? "PSP" : "3DS");
+      else if (i==OPT_GRAPHICS)
+        snprintf(tmp,sizeof tmp,"%s",g->graphics==VIDEO_QUALITY?"800x480":
+                 g->graphics==VIDEO_PERFORMANCE?"400x240":"3D");
+      else if (i==OPT_FPS)
+        snprintf(tmp,sizeof tmp,"%d FPS",g->fps60?60:30);
       if (tmp[0])
         label_center(208, y - 5, tmp, act ? blue : muted);
     }
     draw_scroll_arrows(win > 0, win + 5 < n_opt);
     draw_scrollbar(244, 62, 160, win, 5, n_opt);
     part(PANEL, 331, 110, 181, 124, 290, 76);
-    const char *const *od = g->save.lang ? opt_desc_en[cur] : opt_desc_jp[cur];
+    static const char *const video_desc[][3]={
+      {"STEREO","400x240 per eye","Use the 3D slider."},
+      {"PERFORMANCE","400x240 in 2D","Single view"},
+      {"QUALITY","800x480 in 2D","2x2 antialiasing"},
+      {"FRAME LIMIT","30 or 60 FPS","60 needs more CPU."}};
+    const char *const *od = cur==OPT_GRAPHICS ? video_desc[g->graphics] :
+        cur==OPT_FPS ? video_desc[VIDEO_COUNT] :
+        g->save.lang ? opt_desc_en[cur] : opt_desc_jp[cur];
     int nd = 0;
     while (nd < 3 && od[nd] && od[nd][0])
       nd++;
     int oy0 = 142 - (nd * 15) / 2;
     for (int l = 0; l < nd; l++)
-      label(306, oy0 + l * 15, od[l], 456, white);
+      label(298, oy0 + l * 15, od[l], 467, white);
     label(19, 255, "UP/DN", 68, blue);
     label(68, 255, L_words[5], 136, white);
     label(146, 255, "L/R", 178, blue);
@@ -1551,34 +1683,23 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
 
   /* ==================== DIVA ROOM SELECT (9 ROOMS) ==================== */
   if (mode == ROOM) {
-    int win = g->room_sel - 2;
-    if (win < 0)
-      win = 0;
-    if (win > SHOP_ROOMS - 5)
-      win = SHOP_ROOMS - 5;
-    for (int r = 0; r < 5; r++) {
-      int i = win + r;
-      int y = 73 + r * 33;
-      bool act = (i == g->room_sel);
-      bool own = (g->save.room_owned & (1u << i)) != 0;
-      part(BAR, 0, 232, 84, 16, 14, y + 3);
-      part(BAR, 84, 232, 60, 16, 98, y + 3);
-      if (act) {
-        box(38, y + 13, 158, 2, 0x5fdf);
-        box(196, y + 12, 4, 4, 65535);
-        part(BAR, 216, 160, 40, 40, 2, y - 18);
+    for (int r=-1;r<4;r++) {
+      int i=g->room_sel+r;
+      if (i<0 || i>=SHOP_ROOMS) continue;
+      int y=109+r*33;
+      bool own=(g->save.room_owned & (1u<<i))!=0;
+      part(BAR,0,232,84,16,14,y+3);
+      part(BAR,84,232,60,16,98,y+3);
+      if (!r) {
+        box(38,y+6,107,2,0x5fdf);
+        box(145,y+5,4,4,65535);
+        part(BAR,216,160,40,40,2,y-19);
       }
-      if (own) {
-        part(INFO, 230 + (i % 4) * 24, 12 + (i / 4) * 24, 24, 24, 10,
-             act ? y - 10 : y - 8);
-        label(44, y - 5, L_rooms[i], 200, act ? white : muted);
-      } else {
-        draw_lock_icon(14, y - 2);
-        label(44, y - 5, L_m29[68], 200, muted);
-      }
+      if (own) part(INFO,230+(i%4)*24,12+(i/4)*24,24,24,10,y-11);
+      else part(SMALL,216,24,24,24,10,y-11);
+      label(45,y-7,own ? L_rooms[i] : "- - - - -",200,r ? muted : white);
     }
-    draw_scroll_arrows(win > 0, win + 5 < SHOP_ROOMS);
-    draw_scrollbar(206, 62, 160, win, 5, SHOP_ROOMS);
+    draw_scroll_arrows(g->room_sel>0,g->room_sel+1<SHOP_ROOMS);
     part(PANEL, 331, 110, 181, 124, 290, 76);
     if (g->save.room_owned & (1u << g->room_sel)) {
       snprintf(tmp, sizeof tmp, "%s%s", L_chars[g->room_sel % 9], L_m29[8]);
@@ -1598,72 +1719,123 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
 
   /* ==================== DIVA ROOM INSIDE ==================== */
   if (mode == ROOM_INSIDE) {
-    if (g->room_view_only) {
-      label(19, 255, "SELECT", 78, blue);
-      label(80, 255, L_words[7], 150, white);
-      label(166, 255, "C-Pad", 216, blue);
-      label(218, 255, L_words[33], 360, white);
+    if (g->timer_ring) {
+      popup_sized_alpha(116,82,8,1,224);
+      label_center(240,111,"ALARM",white);
+      label_center(240,145,"A: DISMISS",blue);
       return;
     }
-    if (g->room_sub == 0) {
-      int win = g->room_menu_sel - 2;
-      if (win < 0)
-        win = 0;
-      if (win > 8 - 5)
-        win = 8 - 5;
-      for (int r = 0; r < 5; r++) {
-        int i = win + r;
-        int y = 73 + r * 33;
-        bool act = (i == g->room_menu_sel);
-        part(BAR, 0, 232, 84, 16, 14, y + 3);
-        part(BAR, 84, 232, 60, 16, 98, y + 3);
-        if (act) {
-          box(38, y + 13, 178, 2, 0x5fdf);
-          box(216, y + 12, 4, 4, 65535);
-          part(BAR, 216, 160, 40, 40, 2, y - 18);
-          part(BIG, 80, 80, 40, 40, 2, y - 18);
+    if (g->popup_kind==POPUP_MUSIC_ENTER || g->popup_kind==POPUP_ROOM_TIMER) goto draw_popup;
+    if (g->room_sub>=TIMER_SETUP) {
+      label(29,23,L_rmenu[g->room_menu_sel],255,white);
+      if(g->room_sub==WAKE_LIST) {
+        int list[37],n=room_songs(g,list);
+        int top=g->room_juke_sel>5 ? g->room_juke_sel-5 : 0;
+        room_window(465,58,6,top,n,"Music List");
+        for(int r=0;r<6;r++) {
+          int k=top+r<n ? list[top+r] : -1;
+          room_row(465,58,r,top+r==g->room_juke_sel,(unsigned)k<37 ?
+                   (g->pv[k]==97 ? "Ievan Polkka" : L_songs[k]) : "- - - - -");
         }
-        label(44, y - 5, L_rmenu[i], 216, act ? white : muted);
-      }
-      draw_scroll_arrows(win > 0, win + 5 < 8);
-      draw_scrollbar(226, 62, 160, win, 5, 8);
-      label(16, 255, "SELECT", 72, blue);
-      label(74, 255, "CAM", 120, white);
-      label(260, 255, "A", 281, blue);
-      label(279, 255, L_words[6], 347, white);
-      label(357, 255, "B", 375, blue);
-      label(376, 255, L_words[7], 459, white);
-    } else if (g->room_sub == 3) {
-      /* Music Box / Jukebox with room_base_01 player bar cleanly BELOW 4 rows */
-      int win = g->room_juke_sel - 1;
-      if (win > g->songs - 4)
-        win = g->songs - 4;
-      if (win < 0)
-        win = 0;
-      for (int r = 0; r < 4 && win + r < g->songs; r++) {
-        int k = win + r;
-        int y = 68 + r * 30;
-        bool act = (k == g->room_juke_sel);
-        part(BAR, 0, 232, 84, 16, 14, y + 3);
-        part(BAR, 84, 232, 60, 16, 98, y + 3);
-        if (act) {
-          box(38, y + 13, 198, 2, 0x5fdf);
-          box(236, y + 12, 4, 4, 65535);
+        label(225,255,"MOVE   L/R:PAGE   A:SET   B:BACK",479,white);
+      } else {
+        bool wake=g->room_menu_sel==7;
+        int x=wake && g->timer_field ? 254 : 223;
+        box_alpha(187,68,106,52,0x0021,186);
+        part(BAR,196,70,16,16,x-8,68);
+        part_flip(BAR,196,70,16,16,x-8,105,true);
+        snprintf(tmp,sizeof tmp,"%02d:%02d",wake?g->timer_value/60:g->timer_value,
+                 wake?g->timer_value%60:0);
+        for(int k=0;k<5;k++) {
+          if (k==2) label(237,88,":",250,white);
+          else part(NUMBER,(tmp[k]-'0')*10,20,10,16,207+14*k,86);
         }
-        label(44, y - 5, k < 37 ? L_songs[k] : "PV", 236, act ? white : muted);
+        popup_sized_alpha(32,132,18,2,172);
+        label_center(236,154,L_rmenu[g->room_menu_sel],white);
+        label_center(236,177,wake?"Play a song at the selected local time.":
+          g->room_menu_sel==5?"Blank the screens and stop audio after the countdown.":
+          "Sound an alarm after the countdown.",white);
+        label_center(236,197,wake?"Keep the game open in DIVA Room.":
+          "Set a delay from 5 to 60 minutes.",white);
+        label_center(236,216,wake?"LEFT / RIGHT: HOURS / MINUTES":
+          g->room_menu_sel==5?"Press a button to resume.":"Press a button to dismiss.",blue);
+        label(146,255,"UP/DOWN:SET   X:CLEAR   A:OK   B:BACK",478,white);
       }
-      draw_scrollbar(244, 58, 128, win, 4, g->songs);
-      part(PANEL, 331, 110, 181, 124, 290, 56);
-      label_center(380, 96, g->room_juke_sel < 37 ? L_songs[g->room_juke_sel] : "PV", white);
-      label_center(380, 126, g->room_play ? "NOW PLAYING" : "STOPPED", blue);
-      part(ROOM_PLAYER, 0, 42, 371, 46, 55, 200);
-      part(ROOM_PLAYER, 290, 20, 46, 20, 218, 213);
-      part(ROOM_PLAYER, g->room_play ? 290 : 198, g->room_play ? 0 : 20, 46, 20,
-           218, 213);
-      label(260, 255, "A", 281, blue);
-      label(279, 255, g->room_play ? "STOP" : "PLAY", 347, white);
-      label(357, 255, "B", 375, blue);
-      label(376, 255, L_words[7], 459, white);
+      goto draw_popup;
+    }
+    if (g->room_view_only || g->room_sub==MUSIC_PLAYER) {
+      if (g->room_view_only) {
+        part(ROOM_PLAYER,0,0,196,40,3,2);
+        int64_t due=g->room_alarm_at;
+        if (g->room_sleep_at && (!due || g->room_sleep_at<due)) due=g->room_sleep_at;
+        if (due>g->room_now) {
+          int remain=(int)(due-g->room_now);
+          snprintf(tmp,sizeof tmp,"%s %02d:%02d",due==g->room_sleep_at?"SLEEP":"ALARM",remain/60,remain%60);
+          box_alpha(5,42,130,20,0x0021,196);
+          label(15,45,tmp,132,white);
+        }
+        if (g->save.wake_minute_plus_one) {
+          int m=g->save.wake_minute_plus_one-1;
+          snprintf(tmp,sizeof tmp,"WAKE %02d:%02d",m/60,m%60);
+          box_alpha(5,65,130,20,0x0021,196);
+          label(15,68,tmp,132,white);
+        }
+        time_t now=time(NULL);
+        struct tm *clock_tm=localtime(&now);
+        if (clock_tm && strftime(tmp,sizeof tmp,"%Y/%m/%d  %H:%M:%S",clock_tm))
+          label_center(101,15,tmp,white);
+      }
+      if (g->room_sub==MUSIC_PLAYER) {
+        part(ROOM_PLAYER,0,42,371,46,53,204);
+        snprintf(tmp,sizeof tmp,"%d / %d : %s",g->room_queue?g->queue_pos+1:1,
+                 g->room_queue?g->queue_count:1,(unsigned)g->room_track<37?(g->pv[g->room_track]==97?"Ievan Polkka":L_songs[g->room_track]):"");
+        int left=px(238)-label_px_width(tmp)/2;
+        label_screen(left<px(64)?px(64):left,py(208),tmp,px(64),px(412),white);
+        for (int k=0;k<6;k++) {
+          int x=75+56*k;
+          if (k==g->transport) part(ROOM_PLAYER,290,20,46,20,x,226);
+          if (k==5) {
+            for (int col=0;col<18;col++)
+              part(ROOM_PLAYER,275-col,0,1,20,x+14+col,226);
+
+          } else {
+            int u=k==4?(g->room_play&&!g->room_paused?244:198):198+46*k;
+            if (k==0 && g->room_repeat) u=336;
+            if (k==3 && g->room_paused) u=382;
+            part(ROOM_PLAYER,u,(k==4 || (k==0&&g->room_repeat))?20:0,46,20,x,226);
+          }
+        }
+      }
+      label(186,255,"C-PAD:CAM",276,white);
+      label(282,255,g->room_view_only?"X:MENU":"L/R:SKIP",365,white);
+      label(371,255,"B:BACK",470,white);
+      goto draw_popup;
+    }
+    if (g->room_sub==0) {
+      int top=g->room_menu_sel==7?1:0;
+      room_window(206,42,7,top,8,g->save.lang?"Room Menu":"\203\213\201\133\203\200\203\201\203\152\203\205\201\133");
+      for (int r=0;r<7;r++)
+        room_row(206,42,r,top+r==g->room_menu_sel,L_rmenu[top+r]);
+    } else if (g->room_sub==MUSIC_MENU) {
+      static const char *const en[]={"Play Music","Play Playlist","Create / Edit Playlist","Delete Playlist","Back"};
+      static const char *const jp[]={"\212\171\213\310\201\105\202\154\202\157\202\122\215\304\220\266","\203\166\203\214\203\103\203\212\203\130\203\147\225\322\217\127\201\105\215\304\220\266","\203\166\203\214\203\103\203\212\203\130\203\147\215\354\220\254","\203\166\203\214\203\103\203\212\203\130\203\147\215\355\217\234","\226\337\202\351"};
+      room_window(218,58,6,0,5,g->save.lang?"Menu":"\203\201\203\152\203\205\201\133");
+      for(int r=0;r<6;r++)
+        room_row(218,58,r,r==g->music_menu,r==5?"":(g->save.lang?en:jp)[r]);
+    } else if (g->room_sub==MUSIC_LIST || g->room_sub==MUSIC_EDIT) {
+      int list[37], n=room_songs(g,list);
+      int top=g->room_juke_sel>5?g->room_juke_sel-5:0;
+      room_window(465,58,6,top,n,g->save.lang?"Music List":"\203\176\203\205\201\133\203\127\203\142\203\116\203\212\203\130\203\147");
+      label(31,23,g->room_sub==MUSIC_EDIT?"Playlist":g->save.lang?"Play Music":"\212\171\213\310\215\304\220\266",180,white);
+      for (int r=0;r<6;r++) {
+        int k=top+r<n?list[top+r]:-1;
+        room_row(465,58,r,top+r==g->room_juke_sel,(unsigned)k<37?(g->pv[k]==97?"Ievan Polkka":L_songs[k]):"- - - - -");
+        if (g->room_sub==MUSIC_EDIT && k>=0)
+          for (int q=0;q<g->queue_count;q++) if(g->queue[q]==k) {
+            snprintf(tmp,sizeof tmp,"%02d",q+1);
+            label(410,104+r*20,tmp,440,white);
+          }
+      }
     } else if (g->room_sub == 5) {
       /* Visual Library: show load_NN.png preview */
       popup_sized_alpha(64, 40, 14, 5, 232);
@@ -1674,98 +1846,40 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
       label(54, 255, L_words[12], 124, white);
       label(357, 255, "B", 375, blue);
       label(376, 255, L_words[7], 459, white);
-    } else if (g->room_sub == 1) {
-      /* Layout: owned themes */
-      int win = g->room_theme_sel - 2;
-      if (win < 0)
-        win = 0;
-      if (win > SHOP_THEMES - 5)
-        win = SHOP_THEMES - 5;
-      for (int r = 0; r < 5; r++) {
-        int t = win + r;
-        int y = 73 + r * 33;
-        bool act = (t == g->room_theme_sel);
-        bool own = (g->save.theme_owned & (1u << t)) != 0;
-        part(BAR, 0, 232, 84, 16, 14, y + 3);
-        part(BAR, 84, 232, 60, 16, 98, y + 3);
-        if (act) {
-          box(38, y + 13, 198, 2, 0x5fdf);
-          box(236, y + 12, 4, 4, 65535);
-        }
-        if (own) {
-          label(44, y - 5, shop_theme_name[t], 230, act ? white : muted);
-          if (g->save.room_theme[g->room_sel % 9] == t)
-            draw_set_badge(14, y - 2);
-        } else {
-          draw_lock_icon(16, y - 2);
-          label(44, y - 5, L_m29[68], 230, muted);
-        }
-      }
-      draw_scrollbar(244, 62, 160, win, 5, SHOP_THEMES);
-      label(260, 255, "A", 281, blue);
-      label(279, 255, L_words[6], 347, white);
-      label(357, 255, "B", 375, blue);
-      label(376, 255, L_words[7], 459, white);
-    } else if (g->room_sub == 2) {
-      /* Present: owned room items (floor/shelf/wall) */
+    } else if (g->room_sub == 1 || g->room_sub == 2) {
+      bool layout = g->room_sub == 1;
       int cat = g->room_item_cat % 3;
-      int cnt = cat == 0 ? SHOP_FLOOR : cat == 1 ? SHOP_SHELF : SHOP_WALL;
-      int cur = g->room_item_sel;
-      if (cur >= cnt)
-        cur = cnt - 1;
-      int win = cur - 2;
-      if (win < 0)
-        win = 0;
-      if (win > cnt - 5)
-        win = cnt - 5;
-      for (int r = 0; r < 5 && win + r < cnt; r++) {
-        int id = win + r;
-        int y = 73 + r * 33;
-        bool act = (id == cur);
-        int st = save_shop_item_stock(&g->save, cat, id);
-        part(BAR, 0, 232, 84, 16, 14, y + 3);
-        part(BAR, 84, 232, 60, 16, 98, y + 3);
-        if (act) {
-          box(38, y + 13, 198, 2, 0x5fdf);
-          box(236, y + 12, 4, 4, 65535);
+      int count = layout ? SHOP_THEMES : cat==0 ? SHOP_FLOOR : cat==1 ? SHOP_SHELF : SHOP_WALL;
+      int cursor = layout ? g->room_theme_sel : g->room_item_sel;
+      int top = cursor>6 ? cursor-6 : 0;
+      room_window(262,42,7,top,count,layout?L_rmenu[0]:L_stabs[cat]);
+      for (int r=0;r<7 && top+r<count;r++) {
+        int id=top+r;
+        int stock=layout ? !!(g->save.theme_owned & (1u<<id)) :
+                  save_shop_item_stock(&g->save,cat,id);
+        const char *name=layout?shop_theme_name[id]:shop_item_name(cat,id);
+        room_row(262,42,r,id==cursor,stock?name:"- - - - -");
+        if (layout && id==g->save.room_theme[g->room_sel%9])
+          draw_set_badge(12,88+r*20);
+        if (!layout && stock) {
+          snprintf(tmp,sizeof tmp,"x%d",stock);
+          label(208,88+r*20,tmp,242,blue);
         }
-        label(44, y - 5, st > 0 ? shop_item_name(cat, id) : L_m29[68], 204,
-              st > 0 ? (act ? white : 0xce59) : muted);
-        snprintf(tmp, sizeof tmp, "x%d", st);
-        label(210, y - 5, tmp, 238, st > 0 ? blue : muted);
       }
-      draw_scrollbar(244, 62, 160, win, 5, cnt);
-      label(19, 255, "L/R", 52, blue);
-      label(54, 255, L_stabs[cat], 180, white);
-      label(260, 255, "A", 281, blue);
-      label(279, 255, L_words[6], 347, white);
-      label(357, 255, "B", 375, blue);
-      label(376, 255, L_words[7], 459, white);
     } else if (g->room_sub == 4) {
-      /* PV Gallery */
-      int win = sel - 2;
-      if (win > g->songs - 5)
-        win = g->songs - 5;
-      if (win < 0)
-        win = 0;
-      for (int r = 0; r < 5 && win + r < g->songs; r++) {
-        int k = win + r;
-        int y = 73 + r * 33;
-        bool act = (k == sel);
-        part(BAR, 0, 232, 84, 16, 14, y + 3);
-        part(BAR, 84, 232, 60, 16, 98, y + 3);
-        if (act) {
-          box(38, y + 13, 198, 2, 0x5fdf);
-          box(236, y + 12, 4, 4, 65535);
-        }
-        label(44, y - 5, k < 37 ? L_songs[k] : "PV", 236, act ? white : muted);
+      int list[36], count=career_list(g,list), cursor=0;
+      for (int i=0;i<count;i++) if(list[i]==sel) cursor=i;
+      int top=cursor>5?cursor-5:0;
+      room_window(465,58,6,top,count,L_rmenu[3]);
+      for (int r=0;r<6 && top+r<count;r++) {
+        int k=list[top+r];
+        room_row(465,58,r,k==sel,(unsigned)k<37?L_songs[k]:"PV");
       }
-      draw_scrollbar(244, 62, 160, win, 5, g->songs);
-      label(260, 255, "A", 281, blue);
-      label(279, 255, L_words[38], 350, white);
-      label(357, 255, "B", 375, blue);
-      label(376, 255, L_words[7], 459, white);
     }
+    if (g->room_sub!=5)
+      label(g->room_sub==MUSIC_LIST || g->room_sub==MUSIC_EDIT ? 236 : 314,255,
+            g->room_sub==MUSIC_LIST || g->room_sub==MUSIC_EDIT ?
+            "MOVE   L/R:PAGE   A:OK   B:BACK" : "MOVE   A:OK   B:BACK",478,white);
     goto draw_popup;
   }
 
@@ -1807,46 +1921,67 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
   /* ==================== HOME / MENU / MENU_DIFF / NOTES ==================== */
   bool is_fp = (mode == MENU || mode == MENU_DIFF);
   int order[36], cursor = 0;
-  int count = is_fp ? career_list(g, order) : mode == NOTES ? g->songs : HOME_COUNT;
+  int count = is_fp ? career_rows(g, order) : mode == NOTES ? g->songs : HOME_COUNT;
   if (is_fp)
     for (int i = 0; i < count; i++)
       if (order[i] == sel)
         cursor = i;
+  if (mode==MENU && g->locked_row>0 && g->locked_row<=count)
+    cursor=g->locked_row-1;
   if (!count)
     goto draw_popup;
   static const uint8_t home_icon[HOME_COUNT] = {0, 1, 2, 8, 6, 3, 7, 5, 4, 9};
   bool can_up = false, can_dn = false;
   if (is_fp) {
-    int win = count <= 4 ? 0 : cursor - 1;
+    int win = cursor - 1;
     if (win < 0)
       win = 0;
-    if (win > count - 4)
-      win = count - 4;
-    int vis = count < 4 ? count : 4;
+    int vis = count < 5 ? count : 5;
+    if (win > count - vis) win = count - vis;
     can_up = win > 0;
-    can_dn = win + 4 < count;
+    can_dn = win + vis < count;
     for (int row = 0; row < vis; row++) {
       int idx = win + row;
       int k = order[idx];
       bool act = (idx == cursor);
-      int y = 95 + row * 33;
+      int y = 76 + row * 33;
       part(BAR, 0, 232, 84, 16, 14, y + 3);
       part(BAR, 84, 232, 60, 16, 98, y + 3);
+      if (k<0) {
+        if (act) {
+          part(BAR,216,160,40,40,2,y-18);
+          part(BIG,40,80,40,40,2,y-18);
+          box(38,y+9,81,2,blue);
+          box(119,y+8,4,4,white);
+        } else part(SMALL,216,24,24,24,10,y-8);
+        label(47,y-5,"- - - - -",274,act?white:muted);
+        continue;
+      }
+      const char *name=k<37 ? L_songs[k] : "PV";
       if (act) {
-        box(38, y + 13, 212, 2, 0x5fdf);
-        box(250, y + 12, 4, 4, 65535);
+        int end=52+(label_px_width(name)*6+4)/5;
+        if (end>278) end=278;
+        box(38, y + 9, end-38, 2, 0x5fdf);
+        box(end, y + 8, 4, 4, 65535);
         part(BAR, 216, 160, 40, 40, 2, y - 18);
         part(BIG, 80, 80, 40, 40, 2, y - 18);
       } else
         part(SMALL, 0, 48, 24, 24, 10, y - 8);
-      const char *name = k < 37 ? L_songs[k] : "PV";
-      label(44, y - 5, name, 252, act ? white : muted);
+      label(46, y - 5, name, 283, act ? white : muted);
     }
-    draw_scroll_arrows(can_up, can_dn);
-    draw_scrollbar(262, 62, 160, win, vis, count);
+    part_flip(BAR,can_up ? 196 : 212,70,16,16,14,48,false);
+    part_flip(BAR,can_dn ? 196 : 212,70,16,16,13,226,true);
     const SaveSlot *slot = &g->save.slots[sel][diff];
     part(PANEL, 0, 0, 187, 214, 288, 45);
     part(PANEL, 187, 0, 169, 109, 296, 41);
+    if (order[cursor]<0) {
+      part(INFO, 0, 0, 128, 64, 312, 59);
+      label_center(376,154,"BPM ---",muted);
+      label(14,255,L_words[5],180,white);
+      label(354,255,"B",371,blue);
+      label(376,255,L_words[7],475,white);
+      goto draw_popup;
+    }
     if (sel < 37) {
       Texture *t = thumbs + (sel >= 32);
       int cols = t->w / 128;
@@ -1931,19 +2066,12 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
       part(NUMBER, (int)(pct % 10u) * 8, 36, 8, 14, 432, 27);
       part(NUMBER, 187, 36, 7, 14, 443, 27);
     }
-    char marq[256];
-    snprintf(marq, sizeof marq,
-             "Y:%s  X:%s  A:%s  B:%s  START:%s  %s  L:%s  R:%s", L_words[37],
-             L_words[38], L_words[26], L_words[7], L_words[34], L_words[5],
-             L_words[35], L_words[36]);
-    draw_marquee(marq, anim_ms);
+    menu_controls(g,mode,anim_ms);
     goto draw_popup;
   } else if (mode == NOTES) {
     /* Authentic Project DIVA Extend Edit Mode over LIVE 3D PV stage */
     static const char *const tool_nm[4] = {"TARGET", "MOVE", "TYPE", "PV/BPM"};
     static const char *const kbtn = "XABY";
-    static const int iu[4] = {144, 0, 48, 96}; /* X=tr, A=cr, B=px, Y=sq */
-    static const int tu[4] = {417, 336, 363, 390};
     Texture *e3 = get_edit_atlas(0); /* edit_base_03.png (heap lazy) */
     Texture *e4 = get_edit_atlas(1); /* edit_base_04.png (heap lazy) */
     int bpm = (g->edit_bpm >= 60 && g->edit_bpm <= 300) ? g->edit_bpm : 120;
@@ -2007,14 +2135,16 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
                29, 24);
         }
       }
-      blit(screen, 240, sx - 9, sy - 9, 18, 18, &atl[EDIT_KEYS], iu[k],
-           nt->kind >= 4 ? 48 : 0, 48, 48);
+      editor_key(sx,sy,nt->kind,g->save.psp_notes);
       if (sel_n) {
         static const char *const kt[4] = {"N", "D", "H", "R"};
         int kti = nt->release ? 3 : nt->kind >= 8 ? 2 : nt->kind >= 4 ? 1 : 0;
-        snprintf(tmp, sizeof tmp, "%c%s", kbtn[k], kt[kti]);
+        if (g->save.psp_notes) {
+          static const char *const types[]={"NORM","DBL","HOLD","REL"};
+          snprintf(tmp,sizeof tmp,"%s",types[kti]);
+        } else snprintf(tmp, sizeof tmp, "%c%s", kbtn[k], kt[kti]);
         int ly = sy < 44 ? sy + 12 : sy - 20;
-        label_screen(sx - 6, ly, tmp, 0, 400, 0xffe0);
+        label_screen(sx - label_px_width(tmp)/2, ly, tmp, 0, 400, 0xffe0);
       }
     }
     /* Bottom timeline drawer (ed04_panl_blbg + ed02_panl_bcbk/wlin) */
@@ -2057,6 +2187,7 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
             is_bar ? 0x5fdf : is_beat ? 0xce59 : 0x39e7);
       }
     }
+    part(EDIT_KEYS, 444, 0, 8, 70, 236, 160); /* Behind the selected note. */
     /* Inset 27x22 note icons inside lane [24..456] */
     for (unsigned i = 0; i < g->chart.count && i < 1024u; i++) {
       const Note *nt = &g->chart.notes[i];
@@ -2069,14 +2200,14 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
       if (tx > 456)
         tx = 456;
       int ty = nt->release ? 198 : 176;
-      int k = nt->kind & 3;
-      int tv = nt->kind >= 8 ? 22 : nt->kind >= 4 ? 44 : 0;
-      part(EDIT_KEYS, tu[k], tv, 27, 22, tx - 13, ty);
-      if ((int)i == g->note_index)
-        part(EDIT_FRAME, 147, 102, 27, 22, tx - 13, ty);
+      if ((int)i == g->note_index) {
+        // The stock selection tile includes a music glyph. Keep only its rim.
+        box(tx-13,ty,27,22,0x5fdf);
+        box(tx-11,ty+2,23,18,0x0844);
+      }
+      editor_key(px(tx),py(ty+11),nt->kind,g->save.psp_notes);
     }
     /* Playhead cursor line (ed02_trgt_rlin) + arrow (ed01_mrkr_arow) */
-    part(EDIT_KEYS, 444, 0, 8, 70, 236, 160);
     part(EDIT_FRAME, 255, 102, 10, 16, 235, 148);
     /* Header status strip */
     box_alpha(4, 24, 472, 16, 0x0842, 200);
@@ -2134,10 +2265,7 @@ void art_front(uint16_t *dst, const Game *g, int mode, unsigned anim_ms) {
     if (g->home_sel == HOME_SAVE && g->manual_save)
       label(306, y0 + nd * line_h + 6,
             g->manual_save == 1 ? L_words[24] : L_words[25], 454, blue);
-    char marq[256];
-    snprintf(marq, sizeof marq, "%s  A:%s  SELECT:%s  C-Pad:%s", L_words[5],
-             L_words[26], L_words[32], L_words[33]);
-    draw_marquee(marq, anim_ms);
+    menu_controls(g,mode,anim_ms);
   }
 
 draw_popup:
@@ -2176,6 +2304,14 @@ draw_popup:
       break;
     case POPUP_HOME_SAVE_FAIL:
       pl[np++] = L_words[25];
+      break;
+    case POPUP_MUSIC_ENTER:
+      pl[np++] = g->save.lang?"Use Music Box?":"\203\176\203\205\201\133\203\127\203\142\203\116\203\173\203\142\203\116\203\130\202\360\216\147\227\160\202\265\202\334\202\267\201\102";
+      yesno=true;
+      break;
+    case POPUP_MUSIC_DELETE:
+      pl[np++] = g->save.lang?"Delete playlist?":"\203\166\203\214\203\103\203\212\203\130\203\147\202\360\215\355\217\234\202\265\202\334\202\267\201\102";
+      yesno=true;
       break;
     case POPUP_ROOM_ENTER:
       snprintf(tmp, sizeof tmp, "%s", L_rooms[g->room_sel % 9]);
@@ -2229,7 +2365,8 @@ draw_popup:
       pl[np++] = L_m29[16];
       break;
     case POPUP_ROOM_TIMER:
-      pl[np++] = L_m29[65];
+      pl[np++] = L_rmenu[g->room_menu_sel];
+      yesno = true;
       break;
     case POPUP_ROOM_GIFT_OK:
       pl[np++] = L_m29[54];
@@ -2276,6 +2413,7 @@ draw_popup:
 static int boot_cached = -1;
 static uint16_t boot_img[400 * 240];
 void art_close(void) {
+  for (int i=0;i<4;i++) tex_free(&arrival[i]);
   for (unsigned i = 0; i < ATLAS_COUNT; i++)
     tex_free(atl + i);
   tex_free(thumbs);
@@ -2389,7 +2527,7 @@ static void bake_badges(void) {
               bb = bb * 2 / 5;
             }
           } else if (g == 0 || g == 1) {
-            /* Target disc: #080818 outer rim, white/colored ring, navy core */
+            /* Match the target silhouette to the incoming note. */
             if (r <= 11.6f) {
               aa = r > 10.6f ? (unsigned)((11.6f - r) * 255.f) : 255u;
               if (r >= 9.6f) {
@@ -2478,14 +2616,129 @@ static void bake_badges(void) {
   }
   badges_ready = true;
 }
-void art_note_target(uint16_t *dst, int x, int y, int k, int kind) {
+static uint32_t classic_px[6][4][28 * 28];
+// The PSP clock pivot is at (48,15). Cache antialiased rotations as
+// sparse pixels so the Old 3DS does no texture resampling during play.
+enum { CLOCK_PHASES=96, CLOCK_INK=288 };
+typedef struct { int8_t x,y; uint8_t light,alpha; } ClockPixel;
+static ClockPixel clock_px[CLOCK_PHASES][CLOCK_INK];
+static unsigned clock_count[CLOCK_PHASES];
+static void bake_clock(void) {
+  memset(clock_count,0,sizeof clock_count);
+  if (!pointer.pixels || pointer.w!=64 || pointer.h!=64) return;
+  uint32_t key=tex_get(&pointer,63,63);
+  for (int f=0;f<CLOCK_PHASES;f++) {
+    float angle=f*(6.2831853f/CLOCK_PHASES);
+    float cs=cosf(angle)*1.58f,sn=sinf(angle)*1.58f;
+    for (int y=-19;y<=19;y++) for (int x=-19;x<=19;x++) {
+      unsigned lit=0,n=0;
+      for(int j=-1;j<=1;j+=2) for(int i=-1;i<=1;i+=2) {
+        float dx=x+i*.25f,dy=y+j*.25f;
+        int a=(int)(48+dx*cs-dy*sn), b=(int)(15.5f-dx*sn-dy*cs);
+        if(a<39 || a>56 || b<6 || b>46) continue;
+        uint32_t c=tex_get(&pointer,a,b);
+        if(c==key) continue;
+        lit+=c>>24;
+        n++;
+      }
+      if(n && clock_count[f]<CLOCK_INK)
+        clock_px[f][clock_count[f]++]=(ClockPixel){x,y,lit/n,n*255/4};
+    }
+  }
+}
+static void bake_classic(Cpk *data) {
+  static const char *const names[6][4] = {
+    {"sankaku_nagaoshi_t.png", "maru_nagaosh_t.png", "64p_batsu00.png", "shikaku_nagaoshi_t.png"},
+    {"4t_002/sankaku_nagaoshi_t.png", "4t_002/maru_nagaosh_t.png", "btn_4t/tex/batsu_nagaoshi_t.png", "4t_002/shikaku_nagaoshi_t.png"},
+    {"sankaku0226_b.png", "maru0226_b.png", "batu0226_b.png", "shikaku0226_b.png"},
+    {"sankaku_up_04.png", "maru_right_04.png", "batsu_down_04.png", "shikaku_left_04.png"},
+    {"sankaku_nagaosi0124_b.png", "maru_nagaosi0124_b.png", "batu_nagaosi0124_b.png", "sikaku_nagaosi0124_b.png"},
+    {"btn_3t/tex/ue.png","btn_3t/tex/migi.png","btn_3t/tex/sita.png","btn_3t/tex/hidari.png"},
+  };
+  for (int g=0; g<6; ++g) for (int k=0; k<4; ++k) {
+    Texture t={0};
+    uint32_t *out=classic_px[g][k];
+    memcpy(out,badge_px[g][k],sizeof classic_px[0][0]);
+    if (igb_extract_tex(data,"target.igb",names[g][k],&t) && t.w==64 && t.h==64) {
+      uint32_t key=g==5 ? tex_get(&t,k<2?63:0,k<2?0:63) : tex_get(&t,0,0);
+      for(int j=0;j<28;j++) for(int i=0;i<28;i++) {
+        float x=i-13.5f,y=j-13.5f;
+        if(g==5) {
+          // Each PSP direction occupies a different mirrored half of its atlas.
+          // Resample into a 24px target and keep the original direction color.
+          unsigned r=0,green=0,blue=0,n=0;
+          for(int v=-1;v<=1;v++) for(int u=-1;u<=1;u++) {
+            float sx=x*2.67f+u, sy=y*2.67f+v;
+            int a=k==0 ? 32+(int)fabsf(sx) : k==2 ? 31-(int)fabsf(sx) : (int)floorf(32+sx);
+            int b=k==1 ? 31-(int)fabsf(sy) : k==3 ? 32+(int)fabsf(sy) : (int)floorf(32-sy);
+            if((unsigned)a>=64 || (unsigned)b>=64) continue;
+            uint32_t c=tex_get(&t,a,b);
+            // The blue atlas dithers the background over multiple palette entries.
+            if (c==key || (k==2 && (c>>24)<80 && ((c>>16)&255)>170 && ((c>>8)&255)>230)) continue;
+            r+=c>>24; green+=(c>>16)&255; blue+=(c>>8)&255; n++;
+          }
+          out[j*28+i]=n ? pack_rgba(r/n,green/n,blue/n,n*255/9) : 0;
+        } else if(g<2) {
+          // The left half holds a mirrored target. The cross is stored upright as +.
+          if(k==2) {
+            float u=(x-y)*.707107f;
+            y=(x+y)*.707107f;
+            x=u;
+          }
+          float scale = g==0 ? 3.18f : 2.65f;
+          // Average only foreground texels, retaining fractional edge coverage.
+          unsigned r=0,green=0,blue=0,n=0;
+          for(int v=-1;v<=1;v++) for(int u=-1;u<=1;u++) {
+            int a=31-(int)(fabsf(x*scale+u)), b=(int)(32+y*scale+v);
+            if(a<0 || (unsigned)b>=64) continue;
+            uint32_t c=tex_get(&t,a,b);
+            if(c==key) continue;
+            r+=c>>24;
+            green+=(c>>16)&255;
+            blue+=(c>>8)&255;
+            n++;
+          }
+          out[j*28+i]=n ? pack_rgba(r/n,green/n,blue/n,n*255/9) : 0;
+        } else {
+          // The flying symbols occupy the middle of a vertically flipped cell.
+          int a=(int)(32.5f+x*1.25f), b=(int)((g==4?32.f:30.f)-y*1.25f);
+          out[j*28+i]=tex_get(&t,a,b);
+        }
+      }
+    }
+    tex_free(&t);
+  }
+}
+static void editor_sprite(uint16_t *dst,int width,int x,int y,int kind,bool classic) {
+  if (!badges_ready) return;
+  int group=kind>=8 ? 4 : kind>=4 ? 3 : 2;
+  const uint32_t *src=classic ? classic_px[group][kind&3] : badge_px[group==3?2:group][kind&3];
+  for(int j=0;j<20;j++) for(int i=0;i<20;i++) {
+    uint32_t c=src[((j*28+14)/20)*28+(i*28+14)/20];
+    if ((c&255)<100) continue;
+    int sx=x+i-10,sy=y+j-10;
+    if ((unsigned)sx>=(unsigned)width || (unsigned)sy>=240) continue;
+    int idx=sx*240+239-sy;
+    dst[idx]=(uint16_t)(((c>>27)<<11)|(((c>>18)&63)<<5)|((c>>11)&31));
+    if(width==400 && ui_alpha_mode)ui_alpha[idx]=255;
+  }
+}
+void art_editor_symbol(uint16_t *dst,int x,int y,int kind) {
+  editor_sprite(dst,320,x,y,kind,true);
+}
+static void editor_key(int x,int y,int kind,bool classic) {
+  editor_sprite(screen,400,x,y,kind,classic);
+  if(!classic && kind>=4 && kind<8) label_screen(x+6,y-10,"W",0,400,0xffe0);
+}
+void art_note_target(uint16_t *dst, int x, int y, int k, int kind, bool classic) {
   if (!badges_ready)
     return;
   // The original target.igb arrow is already drawn by art_target_fx.
-  if (kind >= 4 && kind < 8 && tgt_arrow.pixels && tgt_arrow.w == 64 &&
-      tgt_arrow.h == 64)
+  if (kind >= 4 && kind < 8 && (classic || (tgt_arrow.pixels && tgt_arrow.w == 64 &&
+      tgt_arrow.h == 64)))
     return;
-  const uint32_t *src = badge_px[kind >= 8 ? 1 : kind >= 4 ? 5 : 0][k & 3];
+  int grp = kind >= 8 ? 1 : kind >= 4 ? 5 : 0;
+  const uint32_t *src = classic && grp < 2 ? classic_px[grp][k & 3] : badge_px[grp][k & 3];
   for (int j = 0; j < 28; j++)
     for (int i = 0; i < 28; i++) {
       uint32_t p = src[j * 28 + i];
@@ -2495,11 +2748,11 @@ void art_note_target(uint16_t *dst, int x, int y, int k, int kind) {
                       (p >> 8) & 255u, a);
     }
 }
-void art_note_fly(uint16_t *dst, int x, int y, int kind) {
+void art_note_fly(uint16_t *dst, int x, int y, int kind, bool classic) {
   if (!badges_ready)
     return;
   int grp = kind >= 8 ? 4 : (kind >= 4 ? 3 : 2);
-  const uint32_t *src = badge_px[grp][kind & 3];
+  const uint32_t *src = classic ? classic_px[grp][kind & 3] : badge_px[grp][kind & 3];
   for (int j = 0; j < 28; j++)
     for (int i = 0; i < 28; i++) {
       uint32_t p = src[j * 28 + i];
@@ -2572,7 +2825,9 @@ void art_hold_ribbon(uint16_t *dst, Note n, float u_from, float u_to, int k,
     }
   }
 }
+static void bake_hit_masks(void);
 bool art_init(const char *root) {
+  bake_hit_masks();
   init_blend_lut();
   Texture base = {0};
   if (!open_archive(&data, root, 3))
@@ -2586,6 +2841,18 @@ bool art_init(const char *root) {
     art_close();
     return false;
   }
+  static const char *const layers[]={"hom_e01_font","hom_e01_ring",
+                                    "hom_e01_shine_03","hom_e02window"};
+  igb_sweep(&data,sweep);
+  for (int i=0;i<4;i++) {
+    Texture *t=&arrival[i];
+    if (!igb_extract_tex(&data,"effect_mode.igb",layers[i],t)) continue;
+    // Black represents zero light in the two additive PSP textures.
+    if (i<2) for (unsigned j=0;j<t->pw*t->ph;j++) {
+      unsigned a=(t->pixels[j]>>8)&255;
+      t->pixels[j]=0x38eaff00u|a;
+    }
+  }
   load(&load_base, "load_base_01.png", 32, 32);
   for (int i = 0; i < 4; i++) {
     char ln[24];
@@ -2593,21 +2860,40 @@ bool art_init(const char *root) {
     load(&line_btn[i], ln, 128, 64);
   }
   bake_badges();
+  bake_classic(&data);
   igb_extract_tex(&data, "target.igb", "btn_0/tex/sankaku_nagaoshi_t.png",
                   &pointer);
+  bake_clock();
   igb_extract_tex(&data, "target.igb", "effect.png", &tgt_glow);
   igb_extract_tex(&data, "target.igb", "effect2.png", &tgt_ring);
   igb_extract_tex(&data, "target.igb", "btn_3t/tex/ue.png", &tgt_arrow);
   blit(background, 240, 0, 0, 400, 240, &base, 0, 0, 480, 272);
   tex_free(&base);
-  // Composite both static HUD frames before opening the audio device.
+  // Store straight RGB plus the original PSP coverage, including the warning overlay.
+  bool prev_alpha=ui_alpha_mode;
+  ui_alpha_mode=true;
+  memset(ui_alpha,0,sizeof ui_alpha);
   for (int warn = 0; warn < 2; warn++) {
     screen = borders[warn];
-    memset(screen, 0, sizeof borders[warn]);
-    part(HUD, 0, warn ? 398 : 309, 480, 24, 0, 0);
-    part(HUD, 0, warn ? 422 : 333, 480, 60, 0, 212);
-    tile(&sprite, 494, 0, 11, 11, 5, 3);
+    // The danger strips contain only red accents. Their transparent
+    // centers must preserve the normal score and lyric backplates.
+    if (!warn) {
+      memset(screen, 0, sizeof borders[0]);
+      part(HUD, 0, 309, 480, 24, 0, 0);
+      part(HUD, 0, 333, 480, 60, 0, 212);
+    } else {
+      memcpy(screen, borders[0], sizeof borders[0]);
+      part(HUD, 0, 398, 480, 24, 0, 0);
+      part(HUD, 0, 422, 480, 60, 0, 212);
+    }
+    if (!warn) tile(&sprite, 494, 0, 11, 11, 5, 3);
+    for(int x=0;x<400;x++){
+      memcpy(border_alpha[warn][x],ui_alpha+x*240,56);
+      memcpy(border_alpha[warn][x]+56,ui_alpha+x*240+216,24);
+    }
   }
+  ui_alpha_mode=prev_alpha;
+  memset(ui_alpha,0,sizeof ui_alpha);
   return true;
 }
 bool art_select_edit(int pv, bool use_edit_bg) {
@@ -2745,19 +3031,20 @@ void art_grade_at(uint16_t *fb, unsigned grade, int y) {
   blit(fb, 240, 171, y, 58, 18, &sprite, grade * 58, 114, 58, 18);
 }
 void art_grade(uint16_t *fb, unsigned grade) { art_grade_at(fb, grade, 214); }
-void art_spark(uint16_t *fb, int x, int y, unsigned idx) {
-  if (x < 0 || x + 8 > 400 || y < 0 || y + 8 > 240)
-    return;
-  blit(fb, 240, x, y, 8, 8, &sprite, 344 + (int)(idx % 6u) * 8, 38, 8, 8);
-}
 void art_load_icon(uint16_t *fb, int x, int y, int frame) {
   if (!load_base.pixels)
     return;
   int f = frame & 3;
   blit(fb, 240, x, y, 10, 10, &load_base, (f & 1) * 10, (f >> 1) * 10, 10, 10);
 }
-void art_target_fx(uint16_t *fb, int x, int y, int kind, float u) {
-  if (kind >= 4 && kind < 8) {
+void art_target_fx(uint16_t *fb, int x, int y, int kind, float u, bool classic) {
+  if (classic && kind>=4 && kind<8 && badges_ready) {
+    const uint32_t *src=classic_px[5][kind&3];
+    for(int j=0;j<28;j++) for(int i=0;i<28;i++) {
+      uint32_t c=src[j*28+i];
+      if(c&255) blend_ov_rgba(fb,x+i-14,y+j-14,c>>24,(c>>16)&255,(c>>8)&255,c&255);
+    }
+  } else if (kind >= 4 && kind < 8) {
     // ue.png stores a mirrored half-arrow in the right half of the atlas.
     const Texture *ar = &tgt_arrow;
     static const int dx[] = {0, 1, 0, -1}, dy[] = {-1, 0, 1, 0};
@@ -2776,6 +3063,15 @@ void art_target_fx(uint16_t *fb, int x, int y, int kind, float u) {
         fb[xx * 240 + 239 - yy] = (p >> 24) > 180 ? 65535 : 0x1085;
         hit_alpha[xx * 240 + 239 - yy] = 255;
       }
+  }
+  if (classic && clock_count[0]) {
+    unsigned f=(unsigned)lroundf(u*CLOCK_PHASES)%CLOCK_PHASES;
+    for(unsigned i=0;i<clock_count[f];i++) {
+      ClockPixel p=clock_px[f][i];
+      unsigned v=p.light;
+      blend_ov_rgba(fb,x+p.x,y+p.y,v,v,v<239?v+16:255,p.alpha);
+    }
+    return;
   }
   // Inverse sample the small clock hand from the original 64x64 atlas.
   int cs = lroundf(cosf(u * 6.2831853f) * 256),
@@ -2848,13 +3144,23 @@ void art_hud_t(uint16_t *dst, const Game *g, int t_us) {
   memset(hit_alpha, 0, sizeof hit_alpha);
   screen = dst;
   bool warn = g->life < 64u;
-  if (transparent_play)
+  ov_alpha_active=transparent_play;
+  if (transparent_play) {
     memcpy(dst, borders[warn], sizeof borders[warn]);
-  else {
+    for(int x=0;x<400;x++){
+      memcpy(hit_alpha+x*240,border_alpha[warn][x],56);
+      memcpy(hit_alpha+x*240+216,border_alpha[warn][x]+56,24);
+    }
+  } else {
     art_play(dst);
-    for (int i = 0; i < 400 * 240; i++)
-      if (borders[warn][i])
-        dst[i] = borders[warn][i];
+    for (int x=0;x<400;x++) for(int j=0;j<80;j++) {
+      unsigned a=border_alpha[warn][x][j];
+      if (!a) continue;
+      int iy=j<56 ? j : j+160;
+      unsigned rgb=borders[warn][x*240+iy];
+      blend_ov_rgba(dst,x,239-iy,(rgb>>11)*255/31,((rgb>>5)&63)*255/63,
+                    (rgb&31)*255/31,a);
+    }
   }
   if (g->sel >= 0 && g->sel < 37) {
     const char *stitle = g->save.lang ? songs_en[g->sel] : songs[g->sel];
@@ -2913,6 +3219,7 @@ void art_hud_t(uint16_t *dst, const Game *g, int t_us) {
       tile(&sprite, 76, 38, 38, 38, 13, 228);
     tile(&sprite, 190, 76, 38, 38, 13, 228); /* MAX note icon */
   }
+  ov_alpha_active=0;
 }
 void art_hud(uint16_t *dst, const Game *g) { art_hud_t(dst, g, 0); }
 void art_pause(uint16_t *dst, const Game *g) {
@@ -2926,6 +3233,7 @@ void art_pause(uint16_t *dst, const Game *g) {
   for (int i = 0; i < 400; i++)
     for (int j = py(254); j < 240; j++)
       hit_alpha[240 * i + 239 - j] = 0;
+  box(0, 254, 480, 18, 0x0841);
   popup(132, 82);
   for (int i = 0; i < 3; i++) {
     int y = 96 + i * 20;
@@ -3077,10 +3385,10 @@ void art_judge_combo(uint16_t *dst, unsigned grade, unsigned combo, int x,
     left = 4;
   if (left + total_w > 396)
     left = 396 - total_w;
-  if (y < 0)
-    y = 0;
-  if (y > 240 - jh)
-    y = 240 - jh;
+  // Keep judgments clear of the score, lyric strip and life gauge.
+  int bottom = left < 56 ? py(212) : py(247);
+  if (y < py(24)) y = py(24);
+  if (y > bottom - jh) y = bottom - jh;
   ov_alpha_active = transparent_play ? 1 : 0;
   blit(dst, 240, left, y, jw, jh, &sprite, (int)grade * 58 + ink_l[grade], 114,
        ink_w[grade], 18);
@@ -3097,36 +3405,133 @@ void art_judge_combo(uint16_t *dst, unsigned grade, unsigned combo, int x,
   }
   ov_alpha_active = 0;
 }
+void art_judge_timed(uint16_t *dst, unsigned grade, unsigned combo,
+                     int x, int y, int dt) {
+  if (dt<0 || dt>=650000) return;
+  judge_alpha=dt<=520000 ? 255u : (unsigned)(650000-dt)*255u/130000u;
+  art_judge_combo(dst,grade,combo,x+7,y<43 ? y+14 : y-22);
+  judge_alpha=255;
+}
+
+// Normalized masks sampled at a size determined by elapsed audio time.
+// Baking once avoids sqrt, trigonometry and allocations in the draw loop.
+enum { FX_SIDE=112 };
+static uint32_t bubble[FX_SIDE][FX_SIDE];
+static uint8_t flash[FX_SIDE][FX_SIDE];
+static void bake_hit_masks(void) {
+  for(int i=0;i<FX_SIDE;i++) for(int j=0;j<FX_SIDE;j++){
+    float x=(i+.5f)/56-1, y=(j+.5f)/56-1;
+    float d=sqrtf(x*x+y*y);
+    if(d>=1) continue;
+    float edge=fmaxf(0,(d-.89f)*10);
+    float spec=fmaxf(0,1-4*((x+.33f)*(x+.33f)+(y+.48f)*(y+.48f)));
+    unsigned a=(unsigned)((107+edge*80+spec*55)*fminf(1,(1-d)*36));
+    unsigned r=65+edge*70+spec*50, g=36+edge*180+spec*138;
+    // Eighth note inside the sphere, in the same position as the reference.
+    float u=x-.10f, v=y+.71f;
+    float head=(x+.13f)*(x+.13f)*10+(y-.40f+.31f*(x+.13f))*(y-.40f+.31f*(x+.13f))*21;
+    float tail=(u-.04f)*(u-.04f)*6+(v-.40f)*(v-.40f)*7;
+    bool note=head<1 || (fabsf(u)<.046f && v>=0 && v<1.1f) ||
+              (u>0 && v>u*.53f && v<.81f && tail<1 && (tail>.55f || v<.38f));
+    bubble[i][j]=note ? pack_rgba(51,239,191,164) : pack_rgba(r,g,255,a);
+    float ray=fmaxf(0,1-fminf(fabsf(x),fabsf(y))/(.018f+.16f*(1-d)));
+    float power=fmaxf(0,1-d*2.6f)+ray*ray*(1-d)*1.7f;
+    flash[i][j]=(uint8_t)(255*fminf(1,power));
+  }
+}
+void art_target_intro(uint16_t *dst,int x,int y,int dt) {
+  if (dt<0 || dt>=240000 || tgt_ring.w!=64 || tgt_ring.h!=64 || !tgt_ring.pixels) return;
+  int r=11+dt/13500;
+  unsigned fade=(240000-dt)*255u/240000u;
+  unsigned uv[60];
+  for(int i=0;i<2*r;i++) uv[i]=i*32/r;
+  for(int i=0;i<2*r;i++) for(int j=0;j<2*r;j++) {
+    uint32_t c=tex_get(&tgt_ring,uv[i],uv[j]);
+    if(c&255) blend_ov_rgba(dst,x+i-r,y+j-r,255,252,244,div255((c&255)*fade));
+  }
+}
+
 void art_burst(uint16_t *dst, int x, int y, int dt) {
-  if (dt < 0 || dt >= 280000)
-    return;
-  for (int k = 0; k < 2; k++) {
-    Texture *t = k ? &tgt_glow : &tgt_ring;
-    if (!t->pixels)
-      continue;
-    /* effect.png (tgt_glow) EXPANDS quickly (0 -> 36px) per target.igb
-     * seq[1154] */
-    int r = k ? (4 + dt / 8500) : (10 + dt / 7000);
-    if (r < 3)
-      continue;
-    unsigned sx[100], sy[100];
-    if (r > 50)
-      continue;
-    for (int j = 0; j < 2 * r; j++) {
-      sx[j] = j * t->w / (2 * r);
-      sy[j] = j * t->h / (2 * r);
-    }
-    unsigned fade_256 = (unsigned)((280 - dt / 1000) * 256 / 280);
-    for (int i = -r; i < r; i++)
-      for (int j = -r; j < r; j++) {
-        if ((unsigned)(x + i) >= 400 || (unsigned)(y + j) >= 240)
-          continue;
-        unsigned p = tex_get(t, sx[i + r], sy[j + r]);
-        unsigned a = (div255((p & 255u) * (p >> 24)) * fade_256) >> 8;
-        if (a < 10)
-          continue;
-        blend_ov_rgba(dst, x + i, y + j, p >> 24, (p >> 16) & 255u,
-                      (p >> 8) & 255u, a);
+  if(dt<0 || dt>=450000) return;
+  int ms=dt/1000;
+  if(ms>=60) {
+    int r=ms<200 ? 6+(ms-60)*43/140 : 49+(ms-200)*18/250;
+    unsigned fade=ms<115 ? (ms-60)*255/55 : (450-ms)*255/335;
+    unsigned map[136];
+    for(int i=0;i<2*r;i++) map[i]=(2*i+1)*FX_SIDE/(4*r);
+    for(int i=0;i<2*r;i++) {
+      const uint32_t *column=bubble[map[i]];
+      for(int j=0;j<2*r;j++){
+        uint32_t p=column[map[j]];
+        if(!p) continue;
+        blend_ov_rgba(dst,x+i-r,y+j-r,p>>24,(p>>16)&255,(p>>8)&255,div255((p&255)*fade));
       }
+    }
+  }
+  if(ms>=225) return;
+  int radius=ms<90 ? 12+ms*38/90 : 50-(ms-90)*25/135;
+  unsigned fade=ms<96 ? 255 : (225-ms)*255/129;
+  float angle=ms<85 ? 0.f : (ms-85)*.008f;
+  int cs=lroundf(cosf(angle)*256*56/radius);
+  int sn=lroundf(sinf(angle)*256*56/radius);
+  for(int i=-radius;i<=radius;i++) for(int j=-radius;j<=radius;j++) {
+    int u=56+((cs*i+sn*j)>>8),v=56+((cs*j-sn*i)>>8);
+    if((unsigned)u>=FX_SIDE || (unsigned)v>=FX_SIDE) continue;
+    unsigned a=flash[u][v];
+    if(a) blend_ov_rgba(dst,x+i,y+j,255,250,255,div255(a*fade));
+  }
+  if(ms<175 && tgt_glow.pixels && tgt_glow.w==64 && tgt_glow.h==64) {
+    int r=10+ms/4;
+    unsigned sample[112];
+    for(int i=0;i<2*r;i++) sample[i]=i*64/(2*r);
+    for(int i=0;i<2*r;i++) for(int j=0;j<2*r;j++){
+      uint32_t c=tex_get(&tgt_glow,sample[i],sample[j]);
+      if(c&255) blend_ov_rgba(dst,x+i-r,y+j-r,255,255,232,div255((c&255)*fade));
+    }
+  }
+}
+
+// Project the HOM_00 layers onto the menu HUD. Time is independent of FPS.
+void ui_teleport(uint16_t *top,unsigned ms) {
+  if (!ms || ms>=TELEPORT_MS) return;
+  float t=ms*.001f, travel=4*t;
+  if (sweep[3][0]>0) {
+    unsigned k=0;
+    while (k<2 && t>sweep[k+1][0]) k++;
+    float u=(t-sweep[k][0])/(sweep[k+1][0]-sweep[k][0]);
+    travel=sweep[k][1]+u*(sweep[k+1][1]-sweep[k][1]);
+  }
+  int shift=(int)(travel*60);
+  unsigned old=judge_alpha;
+  judge_alpha=ms<170 ? ms*220/170 : 220;
+  for (int i=0;i<2;i++) {
+    int x=i?248:48;
+    blit(top,240,x,32+i*74,104,82,&arrival[3],0,0,128,128);
+    blit(top,240,i?276:70,18,62,204,&arrival[0],0,(shift+i*50)%65,128,192);
+  }
+  for (int i=0;i<3;i++) {
+    int y=28+(int)((ms*3/20+i*63)%164);
+    int offset=(shift+i*81)%256;
+    blit(top,240,72,y,256-offset,23,&arrival[1],offset,0,256-offset,64);
+    if (offset) blit(top,240,328-offset,y,offset,23,&arrival[1],0,0,offset,64);
+  }
+  judge_alpha=old;
+  if (ms<=630) return;
+  int radius=8+(int)(travel*23);
+  unsigned level=ms<1000 ? (ms-630)*255/370 : 255;
+  for (int x=200-radius-48;x<200+radius+48;x++) {
+    if ((unsigned)x>=400) continue;
+    int edge=radius-abs(x-200);
+    for (int y=17;y<224;y++) {
+      unsigned glow=0;
+      if (arrival[2].pixels && arrival[2].w==128 && arrival[2].h==128)
+        glow=tex_get(&arrival[2],127-abs(edge)*2%128,127-abs(y-120))&255;
+      unsigned a=edge>=0 ? 255 : glow*(48+edge)/48;
+      if (!a) continue;
+      unsigned i=x*240+239-y;
+      unsigned white=edge>36?31:edge>0?edge*31/36:0;
+      top[i]=(white<<11)|(63<<5)|31;
+      ui_alpha[i]=a*level/255;
+    }
   }
 }

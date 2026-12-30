@@ -1204,6 +1204,58 @@ bool scene_load_pv_mod(Scene *s, const char *root, int pv, const char *mod) {
   memset(s, 0, sizeof *s);
   Cpk c = {0};
   bool stage_ok = false;
+  if (is_room_scene(pv)) {
+    static const char *const rooms[] = {
+      "voc_t01_mik_rom01M.igb",
+      "voc_t02_rin_rom01M.igb",
+      "voc_t03_len_rom01M.igb",
+      "voc_t04_luk_rom01M.igb",
+      "voc_t05_kai_rom01M.igb",
+      "voc_t06_mei_rom01M.igb",
+      "voc_t07_nru_rom01M.igb",
+      "voc_t08_hak_rom01M.igb",
+      "voc_t09_sak_rom01M.igb",
+      "voc_t14_pri_rom01M.igb",
+      "voc_t15_cak_rom01M.igb",
+      "voc_t17_sou_rom01M.igb",
+      "voc_t19_kar_rom01M.igb",
+      "voc_t20_cas_rom01M.igb",
+      "voc_t21_cls_rom01M.igb",
+      "voc_t22_che_rom01M.igb",
+      "voc_t25_rom01M.igb",
+      "voc_t26_rom01M.igb",
+      "voc_t27_rom01M.igb",
+      "voc_t28_rom01M.igb",
+      "voc_t29_rom01M.igb",
+      "voc_t30_rom01M.igb",
+      "voc_t31_rom01M.igb",
+      "voc_t32_rom01M.igb",
+      "voc_t33_rom01M.igb",
+      "voc_t34_rom01M.igb",
+      "voc_t35_rom01M.igb",
+      "voc_t36_rom01M.igb"
+    };
+    _Static_assert(sizeof rooms / sizeof *rooms == ROOM_SCENE_COUNT, "room table");
+    if (!open_archive(&c, root, 3)) return false;
+    const char *shell = rooms[ROOM_SCENE_BASE-pv];
+    stage_ok = append(s, &c, shell) && s->nv && s->nm;
+    /* Furniture files already store their world transforms. */
+    static const char *const objects[] = {"bed01","chr01","chr02","shf01","shf02","tab01"};
+    for (unsigned i=0;stage_ok && i<sizeof objects/sizeof *objects;i++) {
+      char path[48];
+      snprintf(path,sizeof path,"%s",shell);
+      char *suffix=strrchr(path,'_');
+      if (!suffix) {stage_ok=false;break;}
+      memcpy(suffix+1,objects[i],5);
+      unsigned before=s->nm;
+      stage_ok=append(s,&c,path) && s->nm>before;
+    }
+    cpk_close(&c);
+    if (!stage_ok) {
+      scene_free(s);
+      return false;
+    }
+  }
   if ((pv == -7 || pv == -1 || (pv <= -2 && pv >= -6) || pv == -10 || pv == -11) &&
       open_archive(&c, root, 3)) {
     s->read_title = (pv <= -1 && pv >= -7) || pv == -10;
@@ -1407,3 +1459,40 @@ bool igb_extract_tex(Cpk *c, const char *igb_name, const char *tex_substr,
   return ok;
 }
 #include "motion.inc"
+
+// The scrolling bands share a four-key horizontal translation in HOM_00.
+bool igb_sweep(Cpk *c,float keys[4][2]) {
+  memset(keys,0,sizeof(float)*8);
+  const CpkEntry *e=cpk_find(c,"effect_mode.igb");
+  if (!e || e->size>2*1024*1024) return false;
+  uint8_t *buf=malloc(e->size);
+  File f={0};
+  bool found=false;
+  if (buf && cpk_extract(c,e,buf,e->size,NULL,0) && parse(&f,buf,e->size)) {
+    for (unsigned i=0;i<f.count;i++) {
+      Obj a=obj(&f,i);
+      if (!is(a,"igTransformSequence1_5")) continue;
+      Obj tl=ref(&f,a,11), pl=ref(&f,a,0);
+      if (field(tl,0)!=4 || field(pl,0)!=4) continue;
+      Obj times=ref(&f,tl,2), xyz=ref(&f,pl,2);
+      if (times.len<32 || xyz.len<48) continue;
+      float track[4][2];
+      bool ok=true;
+      for (int j=0;j<4;j++) {
+        float x;
+        memcpy(&x,xyz.p+j*12,4);
+        float t=seconds(times,j);
+        if (!(t>=0 && t<=1.51f && x<=0 && x>=-6.01f) ||
+            (j && t<=track[j-1][0])) {ok=false; break;}
+        track[j][0]=t;
+        track[j][1]=-x;
+      }
+      if (!ok || track[0][1]>.01f || track[3][1]<5.99f) continue;
+      memcpy(keys,track,sizeof track);
+      found=true;
+      break;
+    }
+  }
+  free(f.names); free(f.obj); free(f.material); free(buf);
+  return found;
+}

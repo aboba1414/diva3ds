@@ -152,6 +152,20 @@ int main(int argc, char **argv) {
          missing);
   assert(!missing && charts == 148 && cuts == 10848 && clips == 1324);
 
+  assert(scene_load_pv_mod(&s,argv[1],ROOM_SCENE_BASE,"skin00_000"));
+  Motion *room=motion_load(argv[1],ROOM_SCENE_BASE,&s);
+  float rb[MAX_BONE][12], prev[MAX_BONE][12];
+  for (unsigned i=1;i<=6;i++) {
+    assert(motion_pose(room,&s,i,.1f,prev));
+    assert(motion_pose(room,&s,i,.9f,rb));
+    float change=0;
+    for(unsigned b=0;b<s.nb;b++) for(int j=0;j<12;j++) change+=fabsf(rb[b][j]-prev[b][j]);
+    assert(isfinite(change) && change>.1f);
+  }
+  for(int i=0;i<180;i++) assert(room_pose(room,&s,i*.5f,rb));
+  puts("room: six moving clips and 90s timeline PASS");
+  motion_free(room);
+  scene_free(&s);
   /* Verify real PSP HOME/RESULT skeletal animations (home00_anim_body/head00)
    */
   assert(scene_load_pv(&s, argv[1], -1));

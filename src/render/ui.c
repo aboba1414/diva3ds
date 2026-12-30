@@ -54,8 +54,8 @@ enum {
   BG_DARK = 0x1085
 };
 
-static const uint16_t pad_base[4] = {0x2655, 0xfaf1, 0x3d5f, 0xf35a};
-static const uint16_t pad_dot[4] = {0x1db2, 0xea4f, 0x2c9d, 0xda98};
+static const uint16_t pad_base[4] = {0x25d5, 0xfb31, 0x357e, 0xdafa};
+static const uint16_t pad_dot[4] = {0x2e37, 0xfc13, 0x461f, 0xeb9d};
 static const uint16_t pad_hi[4] = {0x7f59, 0xfd17, 0x969f, 0xfd9d};
 static const uint16_t pad_ring[4] = {0x0c6e, 0xc98c, 0x1b97, 0xb173};
 static const uint16_t pad_badge[4] = {0x0551, 0xe1cd, 0x1c3c, 0xc9f5};
@@ -79,6 +79,9 @@ static const UiBtn k_dpad[4] = {
     {84, 183, 74, 26, 64},   /* DOWN */
     {162, 183, 74, 26, 128}, /* LEFT */
     {240, 183, 74, 26, 32},  /* RIGHT */
+};
+static const UiBtn boot_skip[2] = {
+    {8,107,148,26,2}, {164,107,148,26,4}
 };
 static const UiBtn k_ab[2] = {
     {8, 212, 148, 25, 2},   /* A OK */
@@ -365,7 +368,26 @@ static void chevron(int cx, int cy, int dir, unsigned col, unsigned shad) {
 }
 
 /* Bake Project Mirai rhythm touch pad (static backdrop + 2x4 button patches) */
-static void bake_pad_cache(void) {
+static bool pad_classic;
+static void pad_symbol(int k, int pressed, uint16_t shadow) {
+  // White face-button outlines, rendered once for each cached touch state.
+  for (int layer=1;layer>=0;--layer)
+    for (int y=-15;y<=15;y++) for (int x=-15;x<=15;x++) {
+      int ax=abs(x),ay=abs(y),d=x*x+y*y;
+      bool ink;
+      switch(k) {
+        case 0: ink=y>=-14 && y<=10 && 7*ax<=4*(y+14) &&
+                    (y>=7 || 7*ax>=4*(y+7)); break;
+        case 1: ink=d>=81 && d<=169; break;
+        case 2: ink=ax+ay<=22 && abs(ax-ay)<=2; break;
+        default: ink=ax<=11 && ay<=11 && (ax>=8 || ay>=8); break;
+      }
+      if (ink) fb[(28+x+layer)*56+55-(28+y+pressed+layer)]=layer?shadow:C_WHITE;
+    }
+}
+
+static void bake_pad_cache(bool classic) {
+  pad_classic=classic;
   static const int bx[4] = {160, 248, 160, 72};
   static const int by[4] = {62, 120, 178, 120};
   static const int ax[4] = {160, 288, 160, 32};
@@ -392,9 +414,12 @@ static void bake_pad_cache(void) {
       } else if (md <= 13) {
         c = PAD_DIV_OUTER;
       } else {
-        int gx = (i + (j / 12 & 1 ? 6 : 0)) % 12 - 6;
-        int gy = j % 12 - 6;
-        c = (gx * gx + gy * gy <= 3) ? pad_dot[k] : pad_base[k];
+        // Alternating tiles and inset panel borders. The same slopes are used
+        // by touch_key so the visible boundary is also the hit boundary.
+        c = ((i/9 + j/9)&1) ? pad_dot[k] : pad_base[k];
+        if (md<24 || (md>=32 && md<37)) c=pad_hi[k];
+        if (md>=24 && md<28) c=pad_ring[k];
+        if (md>90 && (i+30+k*12)%76==0 && (j+13)%43==0) c=C_WHITE;
       }
       fb[i * 240 + 239 - j] = c;
     }
@@ -416,7 +441,7 @@ static void bake_pad_cache(void) {
   rect(0, 20, 320, 2, C_TEAL);
   round_rect_border(4, 3, 60, 16, 4, 1, C_TRACK, C_SLATE);
   text_center(34, 7, 1, "SELECT", C_WHITE);
-  text_shadow(124, 7, 1, "PROJECT DIVA", C_WHITE, C_HEADER_SHAD);
+  text_shadow(124, 7, 1, "RHYTHM PAD", C_WHITE, C_HEADER_SHAD);
   round_rect_border(256, 3, 60, 16, 4, 1, C_TEAL_LO, C_TEAL_HI);
   text_center(286, 7, 1, "START", C_WHITE);
   /* Footer bar: progress + life gauge tracks */
@@ -436,9 +461,9 @@ static void bake_pad_cache(void) {
       for (int xx = 0; xx < 56; xx++) {
         for (int yy = 0; yy < 56; yy++) {
           int dx = xx - cx, dy = yy - cy;
-          int d2 = dx * dx + dy * dy;
+          int d2 = dx*dx + dy*dy;
           int sdx = xx - (cx + 1), sdy = yy - (cy + 2);
-          int sd2 = sdx * sdx + sdy * sdy;
+          int sd2 = sdx*sdx + sdy*sdy;
           uint16_t col = 0;
           bool write = false;
           if (p && d2 <= 26 * 26 && d2 > 24 * 24) {
@@ -463,8 +488,12 @@ static void bake_pad_cache(void) {
             fb[xx * 56 + 55 - yy] = col;
         }
       }
+      if (classic) {
+        pad_symbol(i,p,pad_ring[i]);
+        continue;
+      }
       /* Draw bold centered button letter into 56x56 patch */
-      int lx = cx - 8, ly = cy - 10 + (p ? 1 : 0);
+      int lx = cx - 8, ly = cy - 10 + (i==0?5:0) + (p ? 1 : 0);
       int ch = (unsigned char)pad_labels[i][0];
       static const uint8_t letters[4][5] = {
           {0x63, 0x14, 0x08, 0x14, 0x63}, /* X */
@@ -533,8 +562,8 @@ static void draw_life_span(int x0, int x1, int lw, uint16_t fill, uint16_t hi) {
 static void pad(Game *g, unsigned keys) {
   static const int bx[4] = {160, 248, 160, 72};
   static const int by[4] = {62, 120, 178, 120};
-  if (cache_kind != CACHE_PAD)
-    bake_pad_cache();
+  if (cache_kind != CACHE_PAD || pad_classic != !!g->save.psp_notes)
+    bake_pad_cache(g->save.psp_notes);
   BufState *st = get_buf_state(fb);
   unsigned pk = keys & 0x0Fu;
   int prog = g->pv_state.progress;
@@ -666,10 +695,11 @@ static void draw_dpad(int mode, unsigned keys, bool enabled) {
   static const char *const dm[4] = {"PV-", "PV+", "DF-", "DF+"};
   static const int cdir[4] = {0, 2, 3, 1};
   for (int i = 0; i < 4; i++) {
-    bool pr = enabled && (keys & k_dpad[i].key) != 0;
+    bool active = enabled && (mode != RESULT || i >= 2) && (mode != MENU || i < 2);
+    bool pr = active && (keys & k_dpad[i].key) != 0;
     const char *lbl = (mode == MENU || mode == MENU_DIFF) ? dm[i] : dn[i];
-    pill_btn(&k_dpad[i], NULL, lbl, C_NAVY, C_NAVY_DARK, C_SLATE, pr, enabled);
-    if (enabled)
+    pill_btn(&k_dpad[i], NULL, lbl, C_NAVY, C_NAVY_DARK, C_SLATE, pr, active);
+    if (active)
       chevron(k_dpad[i].x + 12, k_dpad[i].y + (pr ? 15 : 13), cdir[i], C_WHITE,
               C_NAVY_DARK);
   }
@@ -685,20 +715,32 @@ static void draw_ab(const char *a_lbl, const char *b_lbl, unsigned keys,
 
 static uint32_t hash_u32(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
 
+enum ResultControls { RC_WAIT, RC_COUNT, RC_STAMP, RC_READY };
+static enum ResultControls result_controls(const Game *g) {
+  unsigned panel=(g->result_phase1_ms ? g->result_phase1_ms : 3000u)+2750u;
+  if (g->result_ms < panel) return RC_WAIT;
+  if (g->result_skip || g->result_ms >= panel+2300u) return RC_READY;
+  return g->result_ms < panel+1300u ? RC_COUNT : RC_STAMP;
+}
+
 static uint32_t menu_sig(const Game *g, int mode, unsigned keys) {
   uint32_t h = 2166136261u;
   h = hash_u32(h, (uint32_t)mode);
   h = hash_u32(h, keys);
+  h = hash_u32(h, g->locked_row);
   h = hash_u32(h, (uint32_t)g->sel);
   h = hash_u32(h, (uint32_t)g->diff);
   h = hash_u32(h, (uint32_t)g->mod_sel);
   h = hash_u32(h, (uint32_t)(g->save.audio_offset_ms + 500));
   h = hash_u32(h, (uint32_t)g->save.no_fail);
+  h = hash_u32(h, g->save.psp_notes);
   h = hash_u32(h, (uint32_t)g->save.lang);
   h = hash_u32(h, (uint32_t)g->save.autosave);
   h = hash_u32(h, (uint32_t)(g->picker*4+g->cursor));
   h = hash_u32(h, (uint32_t)g->onboard_step);
   h = hash_u32(h, (uint32_t)g->onboard_msg);
+  h = hash_u32(h, g->slot_confirm);
+  if (g->picker) h=hash_u32(h,g->occupied[g->cursor]);
   h = hash_u32(h, (uint32_t)(g->preview_muted ? 1 : 0));
   h = hash_u32(h, (uint32_t)g->home_sel);
   h = hash_u32(h, (uint32_t)g->manual_save);
@@ -708,6 +750,7 @@ static uint32_t menu_sig(const Game *g, int mode, unsigned keys) {
   h = hash_u32(h, (uint32_t)g->confirm_sel);
   h = hash_u32(h, (uint32_t)g->hit_se);
   h = hash_u32(h, (uint32_t)g->option_sel);
+  h = hash_u32(h, g->graphics*2 + g->fps60);
   h = hash_u32(h, (uint32_t)g->pause_sel);
   h = hash_u32(h, (uint32_t)(g->room_play ? 1 : 0));
   h = hash_u32(h, (uint32_t)g->note_index);
@@ -715,7 +758,12 @@ static uint32_t menu_sig(const Game *g, int mode, unsigned keys) {
   h = hash_u32(h, (uint32_t)g->result_sel);
   h = hash_u32(h, (uint32_t)(g->help_open ? 1 : 0));
   h = hash_u32(h, (uint32_t)g->result_skip);
-  h = hash_u32(h, (uint32_t)(g->result_ms / 250u));
+  if (mode == RESULT) {
+    h = hash_u32(h, result_controls(g));
+    h = hash_u32(h, g->result_rank);
+    h = hash_u32(h, g->new_record);
+    h = hash_u32(h, g->best);
+  }
   h = hash_u32(h, (unsigned)g->save.total_dp);
   h = hash_u32(h, g->earned_dp);
   h = hash_u32(h, g->score);
@@ -728,6 +776,9 @@ static uint32_t menu_sig(const Game *g, int mode, unsigned keys) {
   h = hash_u32(h, (uint32_t)g->room_menu_sel);
   h = hash_u32(h, (uint32_t)g->room_sub);
   h = hash_u32(h, (uint32_t)g->room_juke_sel);
+  h=hash_u32(h,g->timer_value+1440*g->timer_field+2880*g->room_asleep+5760*g->timer_ring);
+  h = hash_u32(h, (uint32_t)g->room_track);
+  h = hash_u32(h, g->music_menu + 8*g->transport + 64*g->room_paused + 128*g->queue_count);
   h = hash_u32(h, (uint32_t)g->room_theme_sel);
   h = hash_u32(h, (uint32_t)g->room_item_cat);
   h = hash_u32(h, (uint32_t)g->room_item_sel);
@@ -769,7 +820,68 @@ static uint32_t menu_sig(const Game *g, int mode, unsigned keys) {
   return h;
 }
 
-static bool picking;
+static bool picking, show_delete;
+static const UiBtn delete_btn={70,132,180,36,1};
+// Equal columns and rows, with the same rectangles used for touch and drawing.
+static const UiBtn main_keys[] = {
+    {10, 132, 146, 46, 16}, {10, 184, 146, 46, 64},
+    {164, 132, 146, 46, 2}, {164, 184, 146, 46, 4}
+};
+static const UiBtn title_start = {48, 144, 224, 66, 2};
+static bool title_open, home_modal;
+static void main_controls(int mode, unsigned keys) {
+  if (mode == TITLE && !title_open) {
+    pill_btn(&title_start, "A", "START", C_TEAL, C_TEAL_LO, C_TEAL_PRESS,
+             keys & 2, true);
+    return;
+  }
+  for (int i=0; i<2; ++i) {
+    const UiBtn *b=&main_keys[i];
+    bool held=(keys & b->key)!=0;
+    pill_btn(b, NULL, i ? "DOWN" : "UP", C_NAVY, C_NAVY_DARK, C_SLATE, held, true);
+    chevron(b->x+18,b->y+23+2*held,i*2,C_WHITE,C_NAVY_DARK);
+  }
+  pill_btn(&main_keys[2], "A", "SELECT", C_TEAL, C_TEAL_LO, C_TEAL_PRESS,
+           keys & 2, true);
+  bool can_back=mode==TITLE || home_modal;
+  pill_btn(&main_keys[3], "B", "BACK", C_PINK, C_PINK_LO, C_PINK_PRESS,
+           can_back && (keys & 4), can_back);
+}
+unsigned rhythm_touch_read(RhythmTouch *state, const volatile unsigned *pairs,
+                           unsigned latest, unsigned *pressed) {
+  state->count=0;
+  state->initial=state->zone;
+  if (latest >= 8) return state->zone;
+  if (!state->ready) {
+    state->ready = true;
+    state->index = (latest+7)&7;
+  }
+  while (state->full || state->index != latest) {
+    state->full=false;
+    unsigned i = state->index = (state->index+1)&7;
+    if (!pairs[i*2+1]) {
+      if (state->zone) state->changes[state->count++]=0;
+      state->zone=0;
+      continue;
+    }
+    unsigned xy=pairs[i*2];
+    int x=xy&65535, y=xy>>16;
+    if (x>=320 || y>=240) continue;
+    unsigned next=ui_touch(PLAY,x,y);
+    if (state->zone && next!=state->zone) {
+      if ((next | state->zone) & UI_KEY_START) continue;
+      // Ignore jitter within a few pixels of a diagonal boundary.
+      if (abs(abs(3*(x-160))-abs(4*(y-120))) < 18) continue;
+    }
+    if (next!=state->zone) {
+      *pressed |= next;
+      state->changes[state->count++]=next;
+    }
+    state->zone=next;
+  }
+  return state->zone;
+}
+
 unsigned ui_touch(int mode, int x, int y) {
   if ((unsigned)x >= 320u || (unsigned)y >= 240u)
     return 0;
@@ -778,10 +890,24 @@ unsigned ui_touch(int mode, int x, int y) {
       return UI_KEY_START;
     return touch_key(x, y);
   }
-  if (mode == NOTICE || mode == BOOT || mode == OPENING || mode == DEMO)
+  if (mode==BOOT) {
+    for (int i=0;i<2;i++)
+      if (btn_hit(&boot_skip[i],x,y)) return boot_skip[i].key;
+    return 0;
+  }
+  if (mode == NOTICE || mode == OPENING || mode == DEMO)
     return 2;
   if (!front_mode(mode) && mode != RESULT && mode != PAUSED)
     return 0;
+  if (mode == TITLE && !title_open)
+    return btn_hit(&title_start,x,y) ? title_start.key : 0;
+  if (mode == TITLE || mode == HOME) {
+    int count = mode == HOME && !home_modal ? 3 : 4;
+    for (int i=0; i<count; ++i)
+      if (btn_hit(&main_keys[i],x,y)) return main_keys[i].key;
+    return 0;
+  }
+  if (mode==ONBOARD && show_delete && btn_hit(&delete_btn,x,y)) return 1;
   if (btn_hit(&k_ab[0], x, y))
     return 2;
   if (mode != HOME && btn_hit(&k_ab[1], x, y))
@@ -898,13 +1024,15 @@ static void draw_menu_bottom(Game *g, int mode, unsigned keys) {
     htitle = "DIVA ROOM";
     break;
   case ROOM_INSIDE:
-    htitle = g->room_sub == 3 ? "MUSIC BOX"
+    htitle = g->room_sub>=TIMER_SETUP ? "ROOM TIMER" : (g->room_sub == 3 || g->room_sub >= MUSIC_MENU) ? "MUSIC BOX"
              : g->room_sub == 1 ? "ROOM LAYOUT"
              : g->room_sub == 2 ? "PRESENT"
              : g->room_sub == 4 ? "PV GALLERY"
              : g->room_sub == 5 ? "VISUALS"
                                 : "ROOM MENU";
-    strcpy(chip, g->room_play ? "BGM ON" : "ROOM");
+    if (g->room_sub==MUSIC_EDIT)
+      snprintf(chip, sizeof chip, "%d TRACKS", g->queue_count);
+    else strcpy(chip, g->room_paused ? "PAUSED" : g->room_play ? "BGM ON" : "ROOM");
     chip_fg = g->room_play ? C_GOLD : C_TEAL_HI;
     break;
   case RECORDS_SUB:
@@ -955,7 +1083,12 @@ static void draw_menu_bottom(Game *g, int mode, unsigned keys) {
   menu_header(htitle, chip, chip_fg);
   info_card(card_bdr);
 
-  if (mode == MENU || mode == MENU_DIFF || mode == CONFIRM ||
+  bool locked=mode==MENU && g->locked_row;
+  if (locked) {
+    text_center(160,51,2,"- - - - -",C_NAVY);
+    snprintf(line,sizeof line,"LOCKED   %02d / 36",g->locked_row);
+    text_center(160,91,1,line,C_SLATE);
+  } else if (mode == MENU || mode == MENU_DIFF || mode == CONFIRM ||
       mode == PV_START || mode == RECORDS) {
     round_rect(38, 34, 244, 48, 5, C_NAVY_FRAME);
     if (mode == PV_START) art_card(fb);
@@ -991,7 +1124,7 @@ static void draw_menu_bottom(Game *g, int mode, unsigned keys) {
     text(24, 104, 1, line, C_SLATE);
   } else if (mode == TITLE) {
     text_center(160, 52, 2,
-                g->title_menu ? (g->title_sel == 2   ? "SD DATA"
+                g->title_menu ? (g->title_sel == 2   ? "GAME DATA INSTALL"
                                  : g->title_sel == 1 ? "LOAD GAME"
                                                      : "NEW GAME")
                               : "PRESS START",
@@ -1090,12 +1223,18 @@ static void draw_menu_bottom(Game *g, int mode, unsigned keys) {
                                          "VISUALS",    "SLEEP TIMER",
                                          "NAV TIMER",  "WAKE TIMER"};
     text_center(160, 52, 2,
-                g->room_view_only ? "CAMERA VIEW" : rm_en[g->room_menu_sel % 8],
+                g->timer_ring ? "ALARM" : g->room_view_only ? "CAMERA VIEW"
+                : g->room_sub==MUSIC_EDIT ? "EDIT PLAYLIST"
+                : g->room_sub==MUSIC_LIST ? "MUSIC LIST"
+                : g->room_sub==MUSIC_PLAYER ? (g->room_paused ? "PAUSED" : g->room_play ? "NOW PLAYING" : "STOPPED")
+                : rm_en[g->room_menu_sel % 8],
                 C_NAVY);
     text_center(160, 88, 1,
-                g->room_sub == 3 ? (g->room_play ? "A: STOP" : "A: PLAY")
-                : g->room_view_only ? "SELECT: EXIT CAM"
-                                    : "SELECT: CAM   A: OK",
+                g->timer_ring ? "PRESS A TO DISMISS" : g->room_sub==TIMER_SETUP ? "UP/DOWN: SET   X: CLEAR" : g->room_view_only ? "X: MENU   C-PAD: MOVE   UP/DN: ZOOM"
+                : g->room_sub == 3 ? "LEFT/RIGHT: SELECT   Y: STOP"
+                : g->room_sub == MUSIC_EDIT ? "A: ADD/REMOVE   B: DONE"
+                : g->room_sub >= MUSIC_MENU ? "UP/DOWN: MOVE   A: SELECT"
+                                    : "X: CAMERA   A: OK",
                 C_SLATE);
   } else if (mode == RECORDS_SUB) {
     text_center(160, 56, 2,
@@ -1134,12 +1273,23 @@ static void draw_menu_bottom(Game *g, int mode, unsigned keys) {
                        : n->kind >= 8 ? "HOLD"
                        : n->kind >= 4 ? "DBL"
                                       : "NORM";
-      snprintf(line, sizeof line, "NOTE %d/%u  %c %s", g->note_index + 1,
-               (unsigned)g->chart.count, kbtn[n->kind & 3], kt);
-      text_center(160, 66, 2, line, C_TEAL);
+      if (g->save.psp_notes) {
+        snprintf(line,sizeof line,"NOTE %d/%u",g->note_index+1,(unsigned)g->chart.count);
+        text_center(105,66,2,line,C_TEAL);
+        art_editor_symbol(fb,203,73,n->kind);
+        text_center(252,66,2,kt,C_TEAL);
+      } else {
+        snprintf(line, sizeof line, "NOTE %d/%u  %c %s", g->note_index + 1,
+                 (unsigned)g->chart.count, kbtn[n->kind & 3], kt);
+        text_center(160, 66, 2, line, C_TEAL);
+      }
       snprintf(line, sizeof line, "X:%d Y:%d ANG:%d  %s", n->x, n->y, n->angle,
                g->edit_playing ? "PLAYING" : "SEL:PLAY");
       text_center(160, 96, 1, line, C_SLATE);
+    } else if (g->save.psp_notes) {
+      text_center(115,74,2,"EMPTY  ADD",C_NAVY);
+      art_editor_symbol(fb,194,81,g->edit_kind);
+      text_center(244,74,2,g->edit_kind>=8?"HOLD":g->edit_kind>=4?"DBL":"NORM",C_NAVY);
     } else {
       snprintf(line, sizeof line, "EMPTY  ADD:%c%s",
                kbtn[g->edit_kind & 3],
@@ -1150,8 +1300,8 @@ static void draw_menu_bottom(Game *g, int mode, unsigned keys) {
     int win = g->option_sel - 1;
     if (win < 0)
       win = 0;
-    if (win > 6)
-      win = 6;
+    if (win > OPTION_COUNT-4)
+      win = OPTION_COUNT-4;
     for (int r = 0; r < 4; r++) {
       int i = win + r;
       int ry = 38 + r * 20;
@@ -1173,6 +1323,13 @@ static void draw_menu_bottom(Game *g, int mode, unsigned keys) {
         snprintf(line, sizeof line, "OFFSET: %+d MS", (int)g->save.audio_offset_ms);
       else if (i == 8)
         snprintf(line, sizeof line, "NO-FAIL: %s", g->save.no_fail ? "ON" : "OFF");
+      else if (i == OPT_GRAPHICS)
+        snprintf(line,sizeof line,"GRAPHICS: %s",g->graphics==VIDEO_QUALITY?"QUALITY":
+                 g->graphics==VIDEO_PERFORMANCE?"PERFORMANCE":"STEREO");
+      else if (i == OPT_FPS)
+        snprintf(line,sizeof line,"FRAME LIMIT: %d FPS",g->fps60?60:30);
+      else if (i == 10)
+        snprintf(line, sizeof line, "NOTE STYLE: %s", g->save.psp_notes ? "PSP" : "3DS");
       else
         snprintf(line, sizeof line, "LANGUAGE: %s", g->save.lang ? "EN" : "JP");
       round_rect(22, ry, 276, 16, 4,
@@ -1181,11 +1338,15 @@ static void draw_menu_bottom(Game *g, int mode, unsigned keys) {
                   g->option_sel == i ? C_WHITE : C_NAVY);
     }
   } else if (mode == ONBOARD) {
-    const char *ob_h = g->picker ? (g->picker==1 ? "NEW GAME" : "LOAD GAME") : g->onboard_step <= 5   ? "2ND DATA TRANSFER"
+    const char *ob_h = g->slot_confirm ? (g->picker==1 ? "OVERWRITE SAVE?" : "DELETE SAVE?") : g->picker ? (g->picker==1 ? "NEW GAME" : "LOAD GAME") : g->onboard_step <= 5   ? "2ND DATA TRANSFER"
                        : g->onboard_step <= 7 ? "INSTALL SETUP"
                                               : "AUTOSAVE SETUP";
     text_center(160, 52, 2, ob_h, C_NAVY);
-    const char *ob_s = g->picker ? "UP / DOWN   CHOOSE SLOT" : g->onboard_msg == 2 ? "SAVE DELETED"
+    const char *ob_s = g->slot_confirm ? "THIS CANNOT BE UNDONE" :
+                       g->onboard_msg==2 ? "SAVE DELETED" :
+                       g->onboard_msg==4 ? "SLOT UNAVAILABLE" :
+                       g->onboard_msg==5 ? "SD CARD ERROR" :
+                       g->picker ? "UP / DOWN   CHOOSE SLOT"
                        : g->onboard_msg == 3 ? "SAVE FAILED"
                        : g->onboard_step == 9 ? "CREATE SYSTEM DATA"
                        : g->onboard_step == 5 ? "CANCEL TRANSFER?"
@@ -1238,7 +1399,9 @@ static void draw_menu_bottom(Game *g, int mode, unsigned keys) {
   }
 
   /* Band 3: Context Action Pills */
-  if (mode == MENU || mode == MENU_DIFF) {
+  if (locked) {
+    text_center(160,146,1,"UP / DOWN   SELECT SONG",C_NAVY);
+  } else if (mode == MENU || mode == MENU_DIFF) {
     UiBtn b0 = k_ctx[0], b1 = k_ctx[1];
     b0.key = 256;
     b1.key = 512;
@@ -1264,12 +1427,31 @@ static void draw_menu_bottom(Game *g, int mode, unsigned keys) {
     const char *rl = mode == EDIT_SELECT ? "DIFF +"
                      : mode == NOTES     ? "NEXT TOOL"
                                          : "NEXT TAB";
+    if (mode == ROOM_INSIDE && (g->room_view_only || g->room_sub != 2)) {
+      ll = g->room_view_only ? "MENU" : g->room_sub == 3 ? "PREV TRACK" : "PREV";
+      rl = g->room_view_only ? "MENU" : g->room_sub == 3 ? "NEXT TRACK" : "NEXT";
+    }
+    if (mode==ROOM_INSIDE && g->room_sub==TIMER_SETUP) {
+      snprintf(line,sizeof line,"%02d:%02d",g->room_menu_sel==7?g->timer_value/60:g->timer_value,
+               g->room_menu_sel==7?g->timer_value%60:0);
+      text_center(160,130,2,line,C_NAVY);
+    } else if (mode==ROOM_INSIDE && g->room_view_only) {
+      text_center(160,137,1,"CIRCLE PAD: CAMERA",C_NAVY);
+    } else {
     pill_btn(&b0, "L", ll, C_VIOLET, C_VIOLET_LO, C_VIOLET_PRESS,
              (keys & 256u) != 0, true);
     pill_btn(&b1, "R", rl, C_VIOLET, C_VIOLET_LO, C_VIOLET_PRESS,
              (keys & 512u) != 0, true);
-    text_center(160, 163, 1,
-                mode == SHOP          ? "A: SELECT/BUY   B: BACK"
+    }
+    if (mode==NOTES && g->edit_sub==2 && g->save.psp_notes) {
+      for(int i=0;i<4;i++) {
+        char key[2]={"XABY"[i],0};
+        text(30+72*i,163,1,key,C_NAVY);
+        art_editor_symbol(fb,54+72*i,166,i);
+      }
+    } else text_center(160, 163, 1,
+                mode == ROOM_INSIDE && g->room_sub>=TIMER_SETUP ? "A: SET   B: BACK" : mode == ROOM_INSIDE ? (g->room_view_only ? "L+UP: LOCK   SELECT: RESET" : "X: CAMERA   B: BACK")
+                : mode == SHOP          ? "A: SELECT/BUY   B: BACK"
                 : mode == EDIT_SELECT ? "A: OPEN   Y: DEL   B: BACK"
                 : mode == NOTES       ? "ST:TEST   SEL:PLAY/PAUSE"
                                       : "A: OK   B: BACK",
@@ -1288,29 +1470,27 @@ static void draw_menu_bottom(Game *g, int mode, unsigned keys) {
     UiBtn b0 = k_ctx[0], b1 = k_ctx[1];
     b0.key = 128;
     b1.key = 32;
-    pill_btn(&b0, NULL, "-5 MS / PREV", C_NAVY, C_NAVY_DARK, C_SLATE,
+    bool offset = mode == PAUSED || g->option_sel == 7;
+    pill_btn(&b0, NULL, offset ? "-5 MS" : "PREV", C_NAVY, C_NAVY_DARK, C_SLATE,
              (keys & 128u) != 0, true);
-    pill_btn(&b1, NULL, "+5 MS / NEXT", C_NAVY, C_NAVY_DARK, C_SLATE,
+    pill_btn(&b1, NULL, offset ? "+5 MS" : "NEXT", C_NAVY, C_NAVY_DARK, C_SLATE,
              (keys & 32u) != 0, true);
     snprintf(line, sizeof line, "OFFSET: %+d MS", (int)g->save.audio_offset_ms);
-    text_center(160, 163, 1, line, C_SLATE);
+    text_center(160, 163, 1, offset ? line : "UP / DOWN   SELECT OPTION", C_SLATE);
   } else if (mode == RESULT) {
-    unsigned panel =
-        (g->result_phase1_ms ? g->result_phase1_ms : 3000u) + 2750u;
-    if (g->result_skip || g->result_ms >= panel + 1300u) {
-      text_center(160, 140, 1,
-                  g->help_open ? "OPEN HELP ITEMS..."
-                               : "LEFT/RIGHT SELECT   A OK   B MENU",
-                  C_NAVY);
-    } else if (g->result_ms >= panel) {
-      text_center(160, 140, 1, "A / B   SKIP COUNT", C_TEAL_LO);
-    } else {
-      text_center(160, 140, 1, "CALCULATING...", C_SLATE);
-    }
+    enum ResultControls phase = result_controls(g);
+    const char *hint = phase == RC_WAIT ? "CALCULATING..."
+                       : phase == RC_COUNT ? "A / B   SKIP COUNT"
+                       : phase == RC_STAMP ? "RESULT..."
+                       : g->help_open ? "A / B   CLOSE"
+                       : "LEFT/RIGHT SELECT   A OK   B MENU";
+    text_center(160, 140, 1, hint, C_NAVY);
+  } else if (mode==ONBOARD && show_delete) {
+    pill_btn(&delete_btn,"X","DELETE SAVE",C_PINK,C_PINK_LO,C_PINK_PRESS,keys&1,true);
+  } else if (mode == TITLE || mode == HOME) {
+    main_controls(mode, keys);
   } else {
-    const char *hint = mode == TITLE       ? "START / A   CONTINUE"
-                       : mode == HOME      ? "UP / DOWN   SELECT"
-                       : mode == RHYTHM    ? "UP / DOWN   SELECT"
+    const char *hint = mode == RHYTHM    ? "UP / DOWN   SELECT"
                        : mode == NOTES     ? "ST:PLAY  Y:SAVE  L/R:TOOL"
                        : mode == ROOM      ? "UP/DN ROOM   A: OK"
                        : mode == EDIT      ? "UP/DN MODE   A: OK"
@@ -1322,30 +1502,49 @@ static void draw_menu_bottom(Game *g, int mode, unsigned keys) {
     text_center(160, 148, 1, hint, C_NAVY);
   }
 
-  bool dpad_on = !(mode == DATA_INFO || mode == EXTRA || (mode == ONBOARD && !picking));
-  draw_dpad(mode, keys, dpad_on);
-  const char *a_lbl = mode == PV_START  ? "PLAY"
-                      : mode == MODULE_LIST ? "EQUIP"
-                      : mode == SHOP    ? (g->shop_stage ? "BUY" : "OPEN")
-                      : mode == OPTIONS ? "OK"
-                      : mode == PAUSED  ? "OK"
-                      : mode == EDIT    ? "OK"
-                      : mode == EDIT_SELECT ? "OPEN"
-                      : mode == NOTES ? (g->edit_sub == 0   ? "ADD"
-                                         : g->edit_sub == 2 ? "BTN A"
-                                         : g->edit_sub == 3 ? "CHNC"
-                                                            : "OK")
-                      : mode == CONFIRM ? "YES"
-                      : mode == ONBOARD ? (g->onboard_step == 9 ? "SAVE" : "OK")
-                      : mode == ROOM    ? "OK"
-                                        : "OK";
-  const char *b_lbl = mode == PAUSED    ? "RESUME"
-                      : mode == RESULT  ? "MENU"
-                      : mode == CONFIRM ? "NO"
-                      : mode == NOTES   ? (g->edit_sub == 2 ? "BTN B" : "BACK")
-                                        : "BACK";
-  draw_ab(a_lbl, b_lbl, keys, true, mode != HOME);
+  if (mode != TITLE && mode != HOME) {
+    bool dpad_on = !(mode == DATA_INFO || mode == EXTRA || (mode == ONBOARD && !picking));
+    enum ResultControls phase = mode == RESULT ? result_controls(g) : RC_READY;
+    draw_dpad(mode, keys, dpad_on && phase == RC_READY && !(mode == RESULT && g->help_open));
+    const char *a_lbl = mode == PV_START  ? "PLAY"
+                        : mode == MODULE_LIST ? "EQUIP"
+                        : mode == SHOP    ? (g->shop_stage ? "BUY" : "OPEN")
+                        : mode == OPTIONS ? "OK"
+                        : mode == PAUSED  ? "OK"
+                        : mode == EDIT    ? "OK"
+                        : mode == EDIT_SELECT ? "OPEN"
+                        : mode == NOTES ? (g->edit_sub == 0   ? "ADD"
+                                           : g->edit_sub == 2 ? "BTN A"
+                                           : g->edit_sub == 3 ? "CHNC"
+                                                              : "OK")
+                        : mode == CONFIRM ? "YES"
+                        : mode == ONBOARD ? (g->onboard_step == 9 ? "SAVE" : "OK")
+                        : mode == ROOM    ? "OK"
+                                          : "OK";
+    const char *b_lbl = mode == PAUSED    ? "RESUME"
+                        : mode == RESULT  ? "MENU"
+                        : mode == CONFIRM ? "NO"
+                        : mode == NOTES   ? (g->edit_sub == 2 ? "BTN B" : "BACK")
+                                          : "BACK";
+    if (mode==ROOM_INSIDE) {
+      if (g->room_view_only) { a_lbl="MENU"; b_lbl="EXIT"; }
+      else if (g->room_sub==3) {
+        static const char *const cmd[]={"REPEAT","PREV","STOP","PAUSE","PLAY","NEXT"};
+        a_lbl=g->transport==3 && g->room_paused ? "RESUME" : cmd[g->transport];
+      } else if (g->room_sub==MUSIC_EDIT) a_lbl="TOGGLE";
+      if (g->popup_kind==POPUP_ROOM_TIMER || g->popup_kind==POPUP_ROOM_EXIT || g->popup_kind==POPUP_MUSIC_ENTER ||
+          g->popup_kind==POPUP_MUSIC_DELETE) { a_lbl="YES"; b_lbl="NO"; }
+    }
+    if (mode==ONBOARD && g->slot_confirm) {
+      a_lbl=g->picker==1 ? "OVERWRITE" : "DELETE";
+      b_lbl="CANCEL";
+    }
+    if (phase == RC_COUNT) a_lbl = b_lbl = "SKIP";
+    if (mode == RESULT && g->help_open) a_lbl = b_lbl = "CLOSE";
+    bool enabled = phase == RC_READY || phase == RC_COUNT;
+    draw_ab(a_lbl, b_lbl, keys, enabled && !locked, enabled);
 
+  }
   st->epoch = scene_epoch;
   st->mode = mode;
   st->sig = sig;
@@ -1383,18 +1582,16 @@ void draw(Game *g, int mode, int t, uint16_t *top, uint16_t *bottom,
     if (cache_kind != CACHE_MENU)
       bake_menu_cache();
     memcpy(fb, bg_cache, sizeof bg_cache);
-    info_card(C_TEAL);
-    text_center(160, 44, 2, "PROJECT DIVA", C_TEAL_LO);
-    text_center(160, 68, 2, "EXTEND", C_NAVY);
-    text_center(160, 96, 1, "SEGA / CRYPTON / DINGO", C_SLATE);
-    round_rect_border(34, 146, 252, 32, 8, 1, C_WHITE, C_BORDER_SOFT);
-    text_center(160, 159, 1, "DIVA3DS NATIVE ENGINE", C_NAVY);
-    draw_ab("SKIP", "SKIP", keys, true, true);
+    pill_btn(boot_skip,"A","SKIP",C_TEAL,C_TEAL_LO,C_TEAL_PRESS,keys&2,true);
+    pill_btn(boot_skip+1,"B","SKIP",C_PINK,C_PINK_LO,C_PINK_PRESS,keys&4,true);
     mark_dirty(0, 320);
     return;
   }
   if (front_mode(mode)) {
-    picking=g->picker!=0;
+    picking=g->picker!=0 && !g->slot_confirm;
+    show_delete=g->picker==2 && !g->slot_confirm && g->occupied[g->cursor];
+    title_open=g->title_menu;
+    home_modal=g->popup_kind!=POPUP_NONE;
     if (mode == HOME && g->intro_ms) {
       ui_alpha_mode=false;
       round_rect(0,0,320,240,0,C_NAVY);
@@ -1402,6 +1599,14 @@ void draw(Game *g, int mode, int t, uint16_t *top, uint16_t *bottom,
       text_center(160,142,1,"PRESS START TO SKIP",C_TEAL);
       mark_dirty(0,320);
       cache_kind=CACHE_NONE;
+    } else if (mode==ROOM_INSIDE && g->room_asleep) {
+      memset(fb,0,320*240*2);
+      memset(top,0,400*240*2);
+      memset(ui_alpha,255,sizeof ui_alpha);
+      mark_dirty(0,320);
+      cache_kind=CACHE_NONE;
+      scene_epoch++;
+      return;
     } else if (mode == ONBOARD && g->lesson) pad(g,keys);
     else draw_menu_bottom(g, mode, keys);
     if (transparent_play && mode != ONBOARD) {
@@ -1514,16 +1719,9 @@ void draw(Game *g, int mode, int t, uint16_t *top, uint16_t *bottom,
   for (unsigned fi = 0; fi < 8; fi++) {
     HitFx fx = g->fx[fi];
     int dt = t - fx.when;
-    if (fx.when <= 0 || dt < 0 || dt >= 280000 || fx.grade > 2)
+    if (fx.when <= 0 || dt < 0 || dt >= 450000 || fx.grade > 2)
       continue;
     art_burst(fb, fx.x, fx.y, dt);
-    int dist = 10 + dt * 26 / 280000;
-    for (int s_i = 0; s_i < 6; s_i++) {
-      float ang = s_i * 1.04719755f + dt * 0.000005f;
-      int sx = fx.x + (int)(cosf(ang) * dist);
-      int sy = fx.y + (int)(sinf(ang) * dist);
-      art_spark(fb, sx - 4, sy - 4, (unsigned)(s_i + dt / 45000) % 6u);
-    }
   }
   unsigned end = g->next;
   while (end < g->chart.count && g->chart.notes[end].spawn <= t)
@@ -1576,21 +1774,19 @@ void draw(Game *g, int mode, int t, uint16_t *top, uint16_t *bottom,
                          (240.f / 272));
     bool hide_rel_tgt = (n.release && cur_idx != g->next);
     if (!hide_rel_tgt) {
+      art_target_intro(fb,x,y,t-n.spawn);
       if (n.kind >= 4 && n.kind < 8)
-        art_target_fx(fb, x, y, n.kind, u);
-      art_note_target(fb, x, y, k, n.kind);
+        art_target_fx(fb, x, y, n.kind, u, g->save.psp_notes);
+      art_note_target(fb, x, y, k, n.kind, g->save.psp_notes);
       if (n.kind < 4 || n.kind >= 8)
-        art_target_fx(fb, x, y, n.kind, u);
+        art_target_fx(fb, x, y, n.kind, u, g->save.psp_notes);
     }
     if (t >= n.spawn)
-      art_note_fly(fb, fx, fy, n.kind);
+      art_note_fly(fb, fx, fy, n.kind, g->save.psp_notes);
   }
-  if (g->last >= 0 && t >= g->when && t - g->when < 260000) {
-    int pop = (t - g->when) / 15000;
-    if (pop > 10)
-      pop = 10;
+  if (g->last >= 0 && t >= g->when && t-g->when<650000) {
     HitFx last = g->fx[(g->fx_head - 1u) & 7u];
-    art_judge_combo(fb, (unsigned)g->last, g->combo, last.x, last.y - 24 - pop);
+    art_judge_timed(fb,(unsigned)g->last,g->combo,last.x,last.y,t-g->when);
   }
   if (mode == PAUSED)
     art_pause(top, g);
@@ -1605,6 +1801,38 @@ bool front_mode(int mode) {
          (mode >= ROOM && mode <= NOTES);
 }
 
+int room_songs(const Game *g, int out[37]) {
+  int n = 0;
+  for (int i=0; i<g->songs; i++)
+    if (g->pv[i]==97) { out[n++]=i; break; }
+  return n+career_list(g,out+n);
+}
+static void room_start(Game *g, int song) {
+  g->room_track=song;
+  g->room_play=true;
+  g->room_paused=false;
+  g->transport=4;
+  g->room_sub=MUSIC_PLAYER;
+}
+static void room_skip(Game *g,int dir) {
+  int list[37];
+  int n=room_songs(g,list);
+  if (g->room_queue && g->queue_count) {
+    g->queue_pos=(g->queue_pos+dir+g->queue_count)%g->queue_count;
+    room_start(g,g->queue[g->queue_pos]);
+  } else if (n) {
+    g->room_juke_sel=(g->room_juke_sel+dir+n)%n;
+    room_start(g,list[g->room_juke_sel]);
+  }
+}
+void room_finished(Game *g, bool failed) {
+  g->room_paused=false;
+  if (!failed && g->room_queue && g->queue_pos+1<g->queue_count) {
+    g->room_track=g->queue[++g->queue_pos];
+  } else if (!failed && g->room_repeat) {
+    if (g->room_queue && g->queue_count) g->room_track=g->queue[g->queue_pos=0];
+  } else g->room_play=false;
+}
 int front_input(Game *g, int mode, unsigned down, bool start, bool back,
                 bool toggle) {
   bool fold_btn = !(mode == NOTES && g->popup_kind == POPUP_NONE);
@@ -1612,6 +1840,12 @@ int front_input(Game *g, int mode, unsigned down, bool start, bool back,
   if (fold_btn)
     back |= (down & 4) != 0;
 
+  if (mode==ROOM_INSIDE && (g->room_asleep || g->timer_ring)) {
+    if (down || start || back || toggle) {
+      g->room_asleep=g->timer_ring=false;
+    }
+    return ROOM_INSIDE;
+  }
   /* Universal modal popup handler (POPUP_*) */
   if (g->popup_kind != POPUP_NONE) {
     int pk = g->popup_kind;
@@ -1619,7 +1853,7 @@ int front_input(Game *g, int mode, unsigned down, bool start, bool back,
         pk == POPUP_HOME_SAVE_FAIL || pk == POPUP_OPT_AUTOSAVE_ON ||
         pk == POPUP_OPT_NO_SYS || pk == POPUP_OPT_INSTALL_MISS ||
         pk == POPUP_ADHOC_NA || pk == POPUP_DEFAULT_CHAR ||
-        pk == POPUP_ROOM_TIMER || pk == POPUP_ROOM_GIFT_OK ||
+        pk == POPUP_ROOM_GIFT_OK ||
         pk == POPUP_DATA_DONE) {
       if (ok || back) {
         int ret = g->popup_ret_mode;
@@ -1683,12 +1917,32 @@ int front_input(Game *g, int mode, unsigned down, bool start, bool back,
           return LINK_MENU;
         }
       }
+      if (pk==POPUP_ROOM_TIMER) {
+        g->room_sub=TIMER_SETUP;
+        g->timer_field=0;
+        g->timer_value=g->room_menu_sel==7 ?
+          (g->save.wake_minute_plus_one ? g->save.wake_minute_plus_one-1 : 0) :
+          (g->room_menu_sel==5 && g->save.sleep_minutes ? g->save.sleep_minutes : 5);
+        return ROOM_INSIDE;
+      }
+      if (pk == POPUP_MUSIC_ENTER) {
+        g->music_menu=0;
+        g->room_sub=MUSIC_MENU;
+        return ROOM_INSIDE;
+      }
+      if (pk == POPUP_MUSIC_DELETE) {
+        g->queue_count=g->queue_pos=0;
+        if (g->room_queue) g->room_play=g->room_paused=g->room_queue=false;
+        return ROOM_INSIDE;
+      }
       if (pk == POPUP_ROOM_ENTER) {
         g->save.active_room = (uint8_t)g->room_sel;
         g->room_menu_sel = 0;
         g->room_sub = 0;
         g->room_play = false;
-        g->room_view_only = false;
+        g->room_paused=g->room_repeat=g->room_queue=false;
+        g->room_view_only = true;
+        g->room_juke_sel = g->room_track = 0;
         return ROOM_INSIDE;
       }
       if (pk == POPUP_OPT_IMPORT || pk == POPUP_OPT_TRANSFER) {
@@ -1712,10 +1966,37 @@ int front_input(Game *g, int mode, unsigned down, bool start, bool back,
 
   if (mode == ONBOARD) {
     if (g->picker) {
+      if (g->slot_confirm) {
+        if (back) { g->slot_confirm=false; return ONBOARD; }
+        if (!(down&2)) return ONBOARD;
+        int i=g->cursor;
+        if (g->picker==1) {
+          if (profile_select(g,true)) return ONBOARD;
+          g->onboard_msg=5;
+        } else {
+          bool deleted=save_delete_slot(profile_path(i));
+          profile_scan(g);
+          if (deleted && !g->occupied[i]) {
+            if (i==g->profile) {
+              unsigned lang=g->save.lang, notes=g->save.psp_notes;
+              save_init(&g->save);
+              g->save.lang=lang;
+              g->save.psp_notes=notes;
+              g->has_save=false;
+            }
+            g->onboard_msg=2;
+          } else g->onboard_msg=5;
+        }
+        g->slot_confirm=false;
+        return ONBOARD;
+      }
       if (back) { g->picker=0; return TITLE; }
       if (down & (16|128)) g->cursor=(g->cursor+2)%3;
       if (down & (64|32)) g->cursor=(g->cursor+1)%3;
-      if (ok) {
+      if ((g->picker==2 && (down&1)) || (g->picker==1 && ok && g->occupied[g->cursor])) {
+        g->slot_confirm=g->occupied[g->cursor];
+        g->onboard_msg=g->slot_confirm ? 0 : 4;
+      } else if (ok) {
         bool fresh=g->picker==1;
         if (profile_select(g,fresh)) return fresh ? ONBOARD : HOME;
         g->onboard_msg=4;
@@ -1814,6 +2095,7 @@ int front_input(Game *g, int mode, unsigned down, bool start, bool back,
       return ok ? DATA_INFO : TITLE;
     if (ok && !g->test_catalog) {
       profile_scan(g);
+      g->slot_confirm=false;
       g->picker=g->title_sel==0 ? 1 : 2;
       g->cursor=g->profile;
       for (int i=0;i<3;i++)
@@ -1927,8 +2209,23 @@ int front_input(Game *g, int mode, unsigned down, bool start, bool back,
   }
 
   if (mode == MENU) {
-    if (back)
+    if (back) {
+      g->locked_row=0;
       return RHYTHM;
+    }
+    if (down & (16|64)) {
+      int rows[36], count=career_rows(g,rows);
+      int pos=g->locked_row-1;
+      if (pos<0)
+        for(int i=0;i<count;i++) if(rows[i]==g->sel) { pos=i; break; }
+      int to=pos+!!(down&64)-!!(down&16);
+      if(to>=0 && to<count) {
+        if(rows[to]<0) g->locked_row=to+1;
+        else { g->sel=rows[to]; g->locked_row=0; }
+      }
+      return MENU;
+    }
+    if (g->locked_row) return MENU;
     if (start) {
       g->save.default_char_flag = !g->save.default_char_flag;
       g->mod_sel = 0;
@@ -1960,8 +2257,7 @@ int front_input(Game *g, int mode, unsigned down, bool start, bool back,
       g->confirm_sel = 0;
       return CONFIRM;
     }
-    if (down & (16 | 64))
-      g->sel = career_step(g, !!(down & 64) - !!(down & 16));
+
     if (down & 2) {
       g->from_tutorial = false;
       g->watch_mode = false;
@@ -2225,9 +2521,72 @@ int front_input(Game *g, int mode, unsigned down, bool start, bool back,
   }
 
   if (mode == ROOM_INSIDE) {
+    if (g->room_sub==TIMER_SETUP) {
+      int which=g->room_menu_sel;
+      int step=(down&16)?1:(down&64)?-1:0;
+      if (back) {g->room_sub=0;return ROOM_INSIDE;}
+      if (down&1) {
+        if (which==5) {g->room_sleep_at=0;g->save.sleep_minutes=0;}
+        if (which==6) g->room_alarm_at=0;
+        if (which==7) {g->room_wake_at=0;g->save.wake_minute_plus_one=0;}
+        g->timer_save=which!=6;
+        g->room_sub=0;
+        return ROOM_INSIDE;
+      }
+      if (which==7) {
+        if (down&(32|128|256|512)) g->timer_field^=1;
+        int h=g->timer_value/60,m=g->timer_value%60;
+        if (g->timer_field) m=(m+step+60)%60;
+        else h=(h+step+24)%24;
+        g->timer_value=h*60+m;
+      } else {
+        g->timer_value+=5*step;
+        if (g->timer_value<5) g->timer_value=5;
+        if (g->timer_value>60) g->timer_value=60;
+      }
+      if (ok) {
+        if (which==7) {
+          g->room_juke_sel=0;
+          g->room_sub=WAKE_LIST;
+        } else {
+          int64_t end=g->room_now+60*g->timer_value;
+          if (which==5) {
+            g->room_sleep_at=end;
+            g->save.sleep_minutes=g->timer_value;
+            g->timer_save=true;
+          } else g->room_alarm_at=end;
+          g->room_sub=0;
+          g->room_view_only=true;
+        }
+      }
+      return ROOM_INSIDE;
+    }
+    if (g->room_sub==WAKE_LIST) {
+      int list[37], n=room_songs(g,list);
+      if (back) g->room_sub=TIMER_SETUP;
+      else if (n) {
+        int pos=g->room_juke_sel+(down&256?-6:down&512?6:down&16?-1:down&64?1:0);
+        g->room_juke_sel=pos<0?0:pos>=n?n-1:pos;
+        if (ok) {
+          g->save.wake_minute_plus_one=g->timer_value+1;
+          g->save.wake_song=list[g->room_juke_sel];
+          g->room_wake_at=0;
+          g->timer_save=true;
+          g->room_sub=0;
+          g->room_view_only=true;
+        }
+      }
+      return ROOM_INSIDE;
+    }
+    if ((down & 1) || toggle) {
+      g->room_view_only = !g->room_view_only;
+      return ROOM_INSIDE;
+    }
     if (g->room_view_only) {
-      if (back)
+      if (ok)
         g->room_view_only = false;
+      else if (back)
+        g->popup_kind = POPUP_ROOM_EXIT;
       return ROOM_INSIDE;
     }
     if (g->room_sub == 0) {
@@ -2235,9 +2594,9 @@ int front_input(Game *g, int mode, unsigned down, bool start, bool back,
         g->popup_kind = POPUP_ROOM_EXIT;
         return ROOM_INSIDE;
       }
-      if ((down & 16) && g->room_menu_sel > 0)
+      if ((down & (16|256)) && g->room_menu_sel > 0)
         g->room_menu_sel--;
-      if ((down & 64) && g->room_menu_sel < 7)
+      if ((down & (64|512)) && g->room_menu_sel < 7)
         g->room_menu_sel++;
       if (ok) {
         if (g->room_menu_sel == 0) {
@@ -2248,8 +2607,12 @@ int front_input(Game *g, int mode, unsigned down, bool start, bool back,
           g->room_item_sel = 0;
           g->room_sub = 2;
         } else if (g->room_menu_sel == 2) {
-          g->room_sub = 3;
+          g->popup_kind = POPUP_MUSIC_ENTER;
         } else if (g->room_menu_sel == 3) {
+          int list[36], n=career_list(g,list);
+          if (!n) return ROOM_INSIDE;
+          g->sel=list[0];
+          g->locked_row=0;
           g->room_sub = 4;
         } else if (g->room_menu_sel == 4) {
           g->room_sub = 5;
@@ -2259,15 +2622,64 @@ int front_input(Game *g, int mode, unsigned down, bool start, bool back,
       }
       return ROOM_INSIDE;
     }
+    if (g->room_sub==MUSIC_MENU) {
+      if (back) g->room_sub=0;
+      else if ((down & (16|256)) && g->music_menu>0) g->music_menu--;
+      else if ((down & (64|512)) && g->music_menu<4) g->music_menu++;
+      else if (ok) {
+        switch (g->music_menu) {
+        case 0: g->room_juke_sel=0; g->room_sub=MUSIC_LIST; break;
+        case 1:
+          if (g->queue_count) {
+            g->room_queue=true;
+            g->queue_pos=0;
+            room_start(g,g->queue[0]);
+          } else g->shop_sfx=3;
+          break;
+        case 2: g->room_juke_sel=0; g->room_sub=MUSIC_EDIT; break;
+        case 3: if (g->queue_count) g->popup_kind=POPUP_MUSIC_DELETE;
+                else g->shop_sfx=3;
+                break;
+        case 4: g->room_sub=0; break;
+        }
+      }
+      return ROOM_INSIDE;
+    }
+    if (g->room_sub==MUSIC_LIST || g->room_sub==MUSIC_EDIT) {
+      int list[37], n=room_songs(g,list);
+      int *pos=&g->room_juke_sel;
+      if (back) g->room_sub=MUSIC_MENU;
+      else if (n>0) {
+        *pos += down & 256 ? -6 : down & 512 ? 6 : down & 16 ? -1 : down & 64 ? 1 : 0;
+        if (*pos<0) *pos=0;
+        if (*pos>=n) *pos=n-1;
+        if (ok && g->room_sub==MUSIC_LIST) {
+          g->room_queue=false;
+          room_start(g,list[*pos]);
+        } else if (ok) {
+          int i=0;
+          while (i<g->queue_count && g->queue[i]!=list[*pos]) ++i;
+          if (g->room_queue) g->room_play=g->room_paused=g->room_queue=false;
+          if (i<g->queue_count) {
+            --g->queue_count;
+            for (;i<g->queue_count;i++) g->queue[i]=g->queue[i+1];
+          } else if (i<37) g->queue[g->queue_count++]=list[*pos];
+        }
+      }
+      return ROOM_INSIDE;
+    }
+    if (g->room_sub==MUSIC_PLAYER && back) {
+      g->room_sub=g->room_queue ? MUSIC_MENU : MUSIC_LIST;
+      return ROOM_INSIDE;
+    }
     if (back) {
       g->room_sub = 0;
-      g->room_play = false;
       return ROOM_INSIDE;
     }
     if (g->room_sub == 1) {
-      if ((down & 16) && g->room_theme_sel > 0)
+      if ((down & (16|256)) && g->room_theme_sel > 0)
         g->room_theme_sel--;
-      if ((down & 64) && g->room_theme_sel < SHOP_THEMES - 1)
+      if ((down & (64|512)) && g->room_theme_sel < SHOP_THEMES - 1)
         g->room_theme_sel++;
       if (ok) {
         if (g->save.theme_owned & (1u << g->room_theme_sel))
@@ -2293,15 +2705,18 @@ int front_input(Game *g, int mode, unsigned down, bool start, bool back,
         else
           g->shop_sfx = 3;
       }
-    } else if (g->room_sub == 3) {
-      if ((down & 16) && g->room_juke_sel > 0)
-        g->room_juke_sel--;
-      if ((down & 64) && g->room_juke_sel + 1 < g->songs)
-        g->room_juke_sel++;
-      if (ok)
-        g->room_play = !g->room_play;
+    } else if (g->room_sub == MUSIC_PLAYER) {
+      if (down & (128|32)) g->transport=(g->transport+(down&128?5:1))%6;
+      int command=down&256?1:down&512?5:down&8?2:ok?g->transport:-1;
+      switch (command) {
+      case 0: g->room_repeat=!g->room_repeat; break;
+      case 1: case 5: room_skip(g,command==1?-1:1); break;
+      case 2: g->room_play=g->room_paused=false; break;
+      case 3: if (g->room_play) g->room_paused=!g->room_paused; break;
+      case 4: room_start(g,g->room_track); break;
+      }
     } else if (g->room_sub == 4) {
-      select_song(g, down & 80);
+      select_song(g, down & 256 ? 16 : down & 512 ? 64 : down & 80);
       if (ok) {
         g->watch_mode = true;
         g->from_tutorial = false;
@@ -2650,7 +3065,7 @@ int front_input(Game *g, int mode, unsigned down, bool start, bool back,
       }
       return HOME;
     }
-    g->option_sel = (g->option_sel + 10 + !!(down & 64) - !!(down & 16)) % 10;
+    g->option_sel = (g->option_sel + OPTION_COUNT + !!(down & 64) - !!(down & 16)) % OPTION_COUNT;
     int inc = !!(down & 32), dec = !!(down & 128);
     if (g->option_sel == 0 && (inc || dec)) {
       int v = (int)g->save.pv_bgm_vol + (inc ? 10 : -10);
@@ -2675,6 +3090,12 @@ int front_input(Game *g, int mode, unsigned down, bool start, bool back,
       adjust_options(g, false, false, true);
     } else if (g->option_sel == 9 && (inc || dec || ok)) {
       g->save.lang ^= 1u;
+    } else if (g->option_sel == 10 && (inc || dec || ok)) {
+      g->save.psp_notes ^= 1u;
+    } else if (g->option_sel==OPT_GRAPHICS && (inc || dec || ok)) {
+      g->graphics=(g->graphics+(dec?VIDEO_COUNT-1:1))%VIDEO_COUNT;
+    } else if (g->option_sel==OPT_FPS && (inc || dec || ok)) {
+      g->fps60=!g->fps60;
     }
     if (toggle)
       adjust_options(g, false, false, true);
@@ -2682,4 +3103,31 @@ int front_input(Game *g, int mode, unsigned down, bool start, bool back,
   }
 
   return mode;
+}
+
+// Preserve every edge even when two taps have the same coordinates.
+// Only the touchscreen supplies the matching direction for a W note.
+bool rhythm_judge_batch(Game *g, int t, const RhythmTouch *touch,
+                        unsigned physical, unsigned down, unsigned up) {
+  unsigned previous=touch->initial & 15u;
+  bool hit=false;
+  for (unsigned i=0;i<touch->count;i++) {
+    unsigned zone=touch->changes[i]&15u;
+    unsigned released=previous & ~zone & ~physical;
+    unsigned press=zone & ~previous;
+    unsigned held=physical | zone;
+    if (press && g->next<g->chart.count) {
+      unsigned kind=g->chart.notes[g->next].kind;
+      if (kind>=4 && kind<8 && press==(1u<<(kind-4)))
+        held |= press<<4;
+    }
+    if (press || released)
+      hit |= judge(g,t,press,released,held);
+    down &= ~press;
+    previous=zone;
+  }
+  up &= ~previous;
+  if (!touch->count || down || up)
+    hit |= judge(g,t,down,up,physical|previous);
+  return hit;
 }

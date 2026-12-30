@@ -4,6 +4,7 @@
 #include "save.h"
 #include "shop_data.h"
 #include <stddef.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -47,7 +48,9 @@ void save_clamp_settings(SaveData *s) {
     s->cumulative_dp = 99999999u;
   s->lang = s->lang ? 1u : 0u;
   s->autosave = s->autosave ? 1u : 0u;
-  s->pad[0] = s->pad[1] = s->pad[2] = 0;
+  s->psp_notes = s->psp_notes == 1;
+  /* V5 reserved these bytes as zero. Keep zero as the disabled state. */
+  if (s->sleep_minutes>60 || s->sleep_minutes%5) s->sleep_minutes=0;
   s->pv_bgm_vol = clamp_vol(s->pv_bgm_vol);
   s->sys_bgm_vol = clamp_vol(s->sys_bgm_vol);
   s->se_vol = clamp_vol(s->se_vol);
@@ -77,7 +80,8 @@ void save_clamp_settings(SaveData *s) {
   }
   if (s->help_uses > 999u)
     s->help_uses = 999u;
-  s->pad5 = 0;
+  if (s->wake_minute_plus_one>1440 || s->wake_song>=37)
+    s->wake_minute_plus_one=s->wake_song=0;
 }
 void save_init(SaveData *s) {
   memset(s, 0, sizeof *s);
@@ -182,6 +186,18 @@ bool save_load(SaveData *s, const char *path) {
       return true;
   }
   return false;
+}
+// Retire recovery copies first. A failed cleanup must not remove the primary.
+bool save_delete_slot(const char *path) {
+  if (!path || !*path) return false;
+  const char *suffix[]={".tmp",".old",".bak",""};
+  for (int i=0;i<4;i++) {
+    char file[260];
+    int n=snprintf(file,sizeof file,"%s%s",path,suffix[i]);
+    if (n<0 || n>=(int)sizeof file) return false;
+    if (unlink(file)!=0 && errno!=ENOENT) return false;
+  }
+  return true;
 }
 bool save_store(SaveData *s, const char *path) {
   if (!path)

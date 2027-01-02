@@ -138,13 +138,14 @@ int main(int argc, char **argv) {
   assert(argc == 2 && catalog(&g, argv[1]) && g.songs == 37);
   g.cursor=1;
   g.save.lang=1;
+  g.save.psp_notes=0;
   g.save.total_dp=1600;
   g.save.slots[0][0].plays=2;
   g.occupied[1]=true;
   assert(!profile_select(&g,true) && g.save.total_dp==1600);
   g.occupied[1]=false;
   assert(profile_select(&g,true) && g.profile==1 && !g.save.total_dp &&
-         g.save.lang==1 && !g.save.slots[0][0].plays);
+         g.save.lang==1 && g.save.psp_notes==1 && !g.save.slots[0][0].plays);
   assert(front_input(&g,RHYTHM,2,0,0,0)==ONBOARD && g.lesson==1);
   for(int i=0;i<8;i++)
     assert(front_input(&g,ONBOARD,1u<<i,0,0,0)==ONBOARD && g.lesson==i+2);

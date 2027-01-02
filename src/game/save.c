@@ -48,7 +48,7 @@ void save_clamp_settings(SaveData *s) {
     s->cumulative_dp = 99999999u;
   s->lang = s->lang ? 1u : 0u;
   s->autosave = s->autosave ? 1u : 0u;
-  s->psp_notes = s->psp_notes == 1;
+  if (s->psp_notes > 1u) s->psp_notes = 1u;
   /* V5 reserved these bytes as zero. Keep zero as the disabled state. */
   if (s->sleep_minutes>60 || s->sleep_minutes%5) s->sleep_minutes=0;
   s->pv_bgm_vol = clamp_vol(s->pv_bgm_vol);
@@ -88,6 +88,7 @@ void save_init(SaveData *s) {
   s->magic = SAVE_MAGIC;
   s->version = SAVE_VERSION;
   s->autosave = 1u;
+  s->psp_notes = 1u;
   s->pv_bgm_vol = 70u;
   s->sys_bgm_vol = 70u;
   s->se_vol = 70u;

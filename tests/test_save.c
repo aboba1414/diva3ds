@@ -35,8 +35,7 @@ int main(int argc, char **argv) {
   assert(!save_update(&s, 5, 3, 99000, 80, 9100, 3));
   s.audio_offset_ms = 200;
   s.no_fail = 1;
-  assert(!s.psp_notes);
-  s.psp_notes = 1;
+  assert(s.psp_notes == 1u);
   s.total_dp = 1234567;
   s.sleep_minutes=35; s.wake_song=36; s.wake_minute_plus_one=1440;
   s.lang = 5;
@@ -57,8 +56,13 @@ int main(int argc, char **argv) {
   assert(r.audio_offset_ms == 150 && r.no_fail == 1 && r.lang == 1 &&
          r.autosave == 1 && r.pv_bgm_vol == 80 && r.help_stock[0] == 9);
   r.autosave = 0;
+  r.psp_notes = 0;
   assert(save_store(&r, path));
   assert(save_load(&r, path) && r.autosave == 0);
+  assert(r.psp_notes == 0u);
+  r.psp_notes = 255;
+  save_clamp_settings(&r);
+  assert(r.psp_notes == 1u);
   r.audio_offset_ms = -200;
   save_clamp_settings(&r);
   assert(r.audio_offset_ms == -150);

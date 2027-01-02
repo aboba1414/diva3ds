@@ -32,7 +32,6 @@ bool profile_select(Game *g, bool fresh) {
     if (g->occupied[i] && !(g->picker==1 && g->slot_confirm)) return false;
     save_init(&tmp);
     tmp.lang=g->save.lang;
-    tmp.psp_notes=g->save.psp_notes;
     if (g->occupied[i] && !save_store(&tmp,profile_path(i))) return false;
   } else if (!save_load(&tmp,profile_path(i))) return false;
   g->save=tmp;
